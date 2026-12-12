@@ -1,0 +1,70 @@
+# The decoder (this package, published) and its benchmark (bench/, not published) in one
+# workspace. The fuzz targets (fuzz/, nightly) are a workspace of their own.
+[workspace]
+members = ["bench"]
+resolver = "3"
+
+# what the benchmark inherits
+[workspace.package]
+edition = "2024"
+rust-version = "1.99"
+license = "MIT OR Apache-2.0"
+
+[package]
+name = "lamelle-j2k"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+description = "Pure-Rust JPEG 2000 decoder for whole-slide image tiles, derived from j2k 0.15.0"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/AzAvalon/lamelle-j2k"
+homepage = "https://github.com/AzAvalon/lamelle-j2k"
+documentation = "https://docs.rs/lamelle-j2k"
+readme = "README.md"
+keywords = ["jpeg2000", "j2k", "htj2k", "decoder", "wsi"]
+categories = ["multimedia::images", "parser-implementations"]
+include = ["/src/**/*.rs", "/README.md", "/LICENSE-APACHE", "/LICENSE-MIT", "/NOTICE.md", "/licenses/*"]
+
+[lints]
+workspace = true
+
+[features]
+# Vector kernels (SSE2, AVX2, NEON, WebAssembly SIMD), the only code with `unsafe`. On by default:
+# it changes no output, only the speed. Without it, the crate has no unsafe code at all.
+simd = []
+# `lamelle_j2k::fuzzing`: entry points of the fuzz targets, not part of the API.
+fuzzing = []
+default = ["simd"]
+
+[dependencies]
+thiserror = { version = "2", default-features = false }
+libm = "0.2"
+bytemuck = { version = "1", default-features = false, features = ["extern_crate_alloc"] }
+
+# The reference of the golden tests and of the fuzz differential: j2k 0.15.0, from which this
+# crate derives, with its encoder, which makes the fixtures (its rayon pool needs threads: not on
+# WebAssembly)
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+j2k = { version = "0.15" }
+
+[profile.release]
+debug = 1
+codegen-units = 1
+lto = "thin"
+
+# The tests decode many images; unoptimised, the sweeps over cut and corrupted files take minutes
+[profile.test]
+opt-level = 2
+
+[profile.bench]
+debug = 1
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_qualifications = "warn"
+
+[workspace.lints.clippy]
+checked_conversions = "warn"
+cast_lossless = "warn"
+undocumented_unsafe_blocks = "warn"
+multiple_unsafe_ops_per_block = "warn"

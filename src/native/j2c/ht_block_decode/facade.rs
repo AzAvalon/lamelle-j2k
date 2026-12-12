@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+use super::super::build::CodeBlock;
+use super::super::decode::DecompositionStorage;
+use super::pipeline::PHASE_LIMIT_MAGREF;
+use super::state::HtBlockDecodeContext;
+use super::stats::HtBlockDecodeStats;
+use super::validation::{
+    decode_segments_validated_with_scratch_for_phase, validate_combined_decode,
+};
+use super::{HtCodeBlockSegments, collect_code_block_data_into};
+use crate::native::error::Result;
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "this internal facade preserves the established decode configuration and observer inputs"
+)]
+pub(crate) fn decode_with_stats(
+    code_block: &CodeBlock,
+    total_bitplanes: u8,
+    stripe_causal: bool,
+    ctx: &mut HtBlockDecodeContext,
+    storage: &DecompositionStorage<'_>,
+    strict: bool,
+    stats: Option<&mut HtBlockDecodeStats>,
+    profile_enabled: bool,
+) -> Result<()> {
+    ctx.reset_for_overwrite(code_block)?;
+
+    // The same validation runs again below; a block it skips decodes to zeros.
+    if !validate_combined_decode(
+        code_block.missing_bit_planes,
+        total_bitplanes,
+        code_block.number_of_coding_passes,
+        strict,
+    )? {
+        ctx.zero_coefficients();
+        return Ok(());
+    }
+
+    let (cleanup_length, refinement_length) =
+        collect_code_block_data_into(code_block, storage, &mut ctx.segment_data)?;
+    let segments = HtCodeBlockSegments::from_combined_payload(
+        &ctx.segment_data,
+        cleanup_length,
+        refinement_length,
+    )?;
+    decode_segments_validated_with_scratch_for_phase::<PHASE_LIMIT_MAGREF>(
+        &segments,
+        code_block.missing_bit_planes,
+        total_bitplanes,
+        code_block.number_of_coding_passes,
+        stripe_causal,
+        strict,
+        &mut ctx.coefficients,
+        code_block.rect.width(),
+        code_block.rect.height(),
+        code_block.rect.width(),
+        &mut ctx.scratch,
+        stats,
+        profile_enabled,
+    )
+}

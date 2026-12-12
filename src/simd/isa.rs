@@ -1,0 +1,106 @@
+//! The instruction set of the kernels: the best the processor has, chosen once, unless
+//! `LAMELLE_J2K_SIMD=scalar` asks for the scalar code (any other value leaves the best).
+
+use std::sync::OnceLock;
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+use super::vector::Avx2;
+#[cfg(target_arch = "aarch64")]
+use super::vector::Neon;
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+use super::vector::Simd128;
+
+/// An instruction set, with the proof that the processor runs it.
+#[derive(Clone, Copy)]
+pub(crate) enum Isa {
+    Scalar,
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    Avx2(Avx2),
+    #[cfg(target_arch = "aarch64")]
+    Neon(Neon),
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+    Simd128(Simd128),
+}
+
+impl Isa {
+    /// The best that the processor has.
+    fn best() -> Self {
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        if let Some(token) = Avx2::detect() {
+            return Self::Avx2(token);
+        }
+        #[cfg(target_arch = "aarch64")]
+        return Self::Neon(Neon::new());
+        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+        return Self::Simd128(Simd128::new());
+        #[allow(unreachable_code, reason = "reached on targets without vector kernels")]
+        Self::Scalar
+    }
+
+    #[allow(dead_code)] // used by the fuzz targets and the tests
+    fn name(self) -> &'static str {
+        match self {
+            Self::Scalar => "scalar",
+            #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+            Self::Avx2(_) => "avx2",
+            #[cfg(target_arch = "aarch64")]
+            Self::Neon(_) => "neon",
+            #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+            Self::Simd128(_) => "simd128",
+        }
+    }
+
+    /// The instruction set of this call: the process's, or the fuzz target's override.
+    #[inline]
+    pub(crate) fn current() -> Self {
+        #[cfg(any(test, feature = "fuzzing"))]
+        if let Some(isa) = OVERRIDE.get() {
+            return isa;
+        }
+        Self::detected()
+    }
+
+    /// The instruction set of this process, chosen once.
+    fn detected() -> Self {
+        static CURRENT: OnceLock<Isa> = OnceLock::new();
+        *CURRENT.get_or_init(|| {
+            let best = Self::best();
+            match std::env::var("LAMELLE_J2K_SIMD").ok().as_deref() {
+                Some("scalar") => Self::Scalar,
+                _ => best,
+            }
+        })
+    }
+}
+
+#[cfg(any(test, feature = "fuzzing"))]
+std::thread_local! {
+    /// For the fuzz targets and tests: the instruction set of this thread.
+    static OVERRIDE: core::cell::Cell<Option<Isa>> = const { core::cell::Cell::new(None) };
+}
+
+/// For the fuzz targets: every instruction set this processor runs, by name.
+#[cfg(any(test, feature = "fuzzing"))]
+pub(crate) fn available() -> Vec<&'static str> {
+    let best = Isa::best();
+    let mut names = vec!["scalar"];
+    if best.name() != "scalar" {
+        names.push(best.name());
+    }
+    names
+}
+
+/// For the fuzz targets: runs `run` with the instruction set `name` on this thread (the scalar
+/// code for a name the processor does not run).
+#[cfg(any(test, feature = "fuzzing"))]
+pub(crate) fn with<T>(name: &str, run: impl FnOnce() -> T) -> T {
+    let best = Isa::best();
+    OVERRIDE.set(Some(if best.name() == name {
+        best
+    } else {
+        Isa::Scalar
+    }));
+    let result = run();
+    OVERRIDE.set(None);
+    result
+}

@@ -1,0 +1,287 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+//! One active-tile budget for serial Tier-1 contexts and copied segment scratch.
+
+use super::subband::{code_block_required_by_index, stored_placement};
+use super::{
+    CodeBlock, DecodeAllocationBudget, DecompositionStorage, Header, Result, SubBand, Tile,
+    TileDecodeContext,
+};
+use crate::native::error::{DecodingError, ValidationError};
+use crate::native::j2c::bitplane::classic_decode_workspace_bytes;
+use crate::native::j2c::build::CodeBlockCoding;
+use crate::native::j2c::ht_block_decode::ht_decode_workspace_bytes;
+use crate::native::try_resize_decode_elements;
+use core::mem::size_of;
+use core::ops::Range;
+
+pub(super) struct Tier1WorkspaceAccounting {
+    retained_bytes: usize,
+}
+
+#[derive(Default)]
+struct Tier1Requirements {
+    classic_width: u32,
+    classic_height: u32,
+    classic_data_bytes: usize,
+    classic_boundaries: usize,
+    ht_width: u32,
+    ht_height: u32,
+    ht_data_bytes: usize,
+    ht_clipped_samples: usize,
+    has_classic: bool,
+    has_ht: bool,
+}
+
+impl Tier1Requirements {
+    fn observe_classic(
+        &mut self,
+        code_block: &CodeBlock,
+        storage: &DecompositionStorage<'_>,
+    ) -> Result<()> {
+        self.has_classic = true;
+        self.classic_width = self.classic_width.max(code_block.rect.width());
+        self.classic_height = self.classic_height.max(code_block.rect.height());
+
+        let mut data_bytes = 0usize;
+        let mut segment_count = 0usize;
+        let layers = storage
+            .layers
+            .get(code_block.layers.clone())
+            .ok_or(DecodingError::CodeBlockDecodeFailure)?;
+        for layer in layers {
+            let Some(segment_range) = layer.segments() else {
+                continue;
+            };
+            let segments = storage
+                .segments
+                .get(segment_range)
+                .ok_or(DecodingError::CodeBlockDecodeFailure)?;
+            for segment in segments {
+                data_bytes = data_bytes
+                    .checked_add(segment.data.len())
+                    .ok_or(ValidationError::ImageTooLarge)?;
+                segment_count = segment_count
+                    .checked_add(1)
+                    .ok_or(ValidationError::ImageTooLarge)?;
+            }
+        }
+        let boundaries = segment_count
+            .checked_add(2)
+            .ok_or(ValidationError::ImageTooLarge)?;
+        self.classic_data_bytes = self.classic_data_bytes.max(data_bytes);
+        self.classic_boundaries = self.classic_boundaries.max(boundaries);
+        Ok(())
+    }
+
+    fn observe_ht(
+        &mut self,
+        code_block: &CodeBlock,
+        sub_band: &SubBand,
+        storage: &DecompositionStorage<'_>,
+    ) -> Result<()> {
+        self.has_ht = true;
+        let (width, height) = (code_block.rect.width(), code_block.rect.height());
+        self.ht_width = self.ht_width.max(width);
+        self.ht_height = self.ht_height.max(height);
+        // A block decoding straight to samples writes all of them, so one
+        // the sub-band stores only part of needs scratch.
+        if false
+            && code_block.number_of_coding_passes != 0
+            && !stored_placement(code_block, sub_band).is_whole(width, height)
+        {
+            let samples = (width as usize)
+                .checked_mul(height as usize)
+                .ok_or(ValidationError::ImageTooLarge)?;
+            self.ht_clipped_samples = self.ht_clipped_samples.max(samples);
+        }
+        if code_block.number_of_coding_passes != 0 {
+            let (cleanup_bytes, refinement_bytes) =
+                crate::native::j2c::ht_block_decode::selected_code_block_segment_lengths(
+                    code_block, storage,
+                )?;
+            self.ht_data_bytes = self.ht_data_bytes.max(
+                cleanup_bytes
+                    .checked_add(refinement_bytes)
+                    .ok_or(ValidationError::ImageTooLarge)?,
+            );
+        }
+        Ok(())
+    }
+
+    fn logical_bytes(&self) -> Result<usize> {
+        let mut bytes = 0usize;
+        if self.has_classic {
+            bytes = bytes
+                .checked_add(classic_decode_workspace_bytes(
+                    self.classic_width,
+                    self.classic_height,
+                )?)
+                .ok_or(ValidationError::ImageTooLarge)?;
+            include_elements::<u8>(&mut bytes, self.classic_data_bytes)?;
+            include_elements::<usize>(&mut bytes, self.classic_boundaries)?;
+            include_elements::<u8>(&mut bytes, self.classic_boundaries)?;
+        }
+        if self.has_ht {
+            bytes = bytes
+                .checked_add(ht_decode_workspace_bytes(self.ht_width, self.ht_height)?)
+                .ok_or(ValidationError::ImageTooLarge)?;
+            include_elements::<u8>(&mut bytes, self.ht_data_bytes)?;
+            include_elements::<f32>(&mut bytes, self.ht_clipped_samples)?;
+        }
+        Ok(bytes)
+    }
+}
+
+pub(super) fn prepare_tier1_workspace(
+    tile: &Tile<'_>,
+    components: Range<usize>,
+    header: &Header<'_>,
+    tile_ctx: &mut TileDecodeContext,
+    storage: &mut DecompositionStorage<'_>,
+) -> Result<Tier1WorkspaceAccounting> {
+    let requirements = collect_requirements(tile, components, header, storage)?;
+    let planned_bytes = requirements.logical_bytes()?;
+    let retained_bytes = tile_ctx.serial_tier1_capacity_bytes()?;
+    let mut budget = DecodeAllocationBudget::for_storage(storage)?;
+    budget.include_bytes(planned_bytes)?;
+
+    let prepared = (|| {
+        if requirements.has_classic {
+            tile_ctx
+                .bit_plane_decode_context
+                .prepare(requirements.classic_width, requirements.classic_height)?;
+            tile_ctx.bit_plane_decode_buffers.prepare(
+                requirements.classic_data_bytes,
+                requirements.classic_boundaries,
+            )?;
+        }
+        if requirements.has_ht {
+            tile_ctx.ht_block_decode_context.prepare(
+                requirements.ht_width,
+                requirements.ht_height,
+                requirements.ht_data_bytes,
+            )?;
+            // Sized now, so a band decoding after rows went out never grows
+            // it past the budget.
+            let clipped = &mut tile_ctx.ht_clipped_block_scratch;
+            if clipped.len() < requirements.ht_clipped_samples {
+                clipped.clear();
+                try_resize_decode_elements(clipped, requirements.ht_clipped_samples, 0.0)?;
+            }
+        }
+
+        let actual_bytes = tile_ctx.serial_tier1_capacity_bytes()?;
+        if actual_bytes > planned_bytes {
+            budget.include_bytes(actual_bytes - planned_bytes)?;
+        }
+        storage.structural_workspace_bytes = storage
+            .structural_workspace_bytes
+            .checked_add(actual_bytes)
+            .ok_or(ValidationError::ImageTooLarge)?;
+        Ok(Tier1WorkspaceAccounting { retained_bytes })
+    })();
+
+    if prepared.is_err() {
+        tile_ctx.release_tier1_allocations();
+    }
+    prepared
+}
+
+pub(super) fn release_tier1_workspace(
+    _tile_ctx: &mut TileDecodeContext,
+    storage: &mut DecompositionStorage<'_>,
+    accounting: &Tier1WorkspaceAccounting,
+) -> Result<()> {
+    // The active structural baseline already included retained serial and
+    // parallel Tier-1 owners. Preparation charged only the complete new serial
+    // owner, so remove only its now-duplicated retained capacity.
+    storage.structural_workspace_bytes = storage
+        .structural_workspace_bytes
+        .checked_sub(accounting.retained_bytes)
+        .ok_or(ValidationError::ImageTooLarge)?;
+    Ok(())
+}
+
+fn collect_requirements(
+    tile: &Tile<'_>,
+    components: Range<usize>,
+    header: &Header<'_>,
+    storage: &DecompositionStorage<'_>,
+) -> Result<Tier1Requirements> {
+    let mut requirements = Tier1Requirements::default();
+    if components.end > tile.component_infos.len() {
+        return Err(DecodingError::CodeBlockDecodeFailure.into());
+    }
+    for component_idx in components {
+        let tile_decompositions = storage
+            .tile_decompositions
+            .get(component_idx)
+            .ok_or(DecodingError::CodeBlockDecodeFailure)?;
+        let decompositions = storage
+            .decompositions
+            .get(tile_decompositions.decompositions.clone())
+            .ok_or(DecodingError::CodeBlockDecodeFailure)?;
+        let active_decompositions = decompositions
+            .len()
+            .saturating_sub(header.skipped_resolution_levels as usize);
+        observe_sub_band(
+            tile_decompositions.first_ll_sub_band,
+            storage,
+            &mut requirements,
+        )?;
+        for decomposition in decompositions.iter().take(active_decompositions) {
+            for &sub_band_idx in &decomposition.sub_bands {
+                observe_sub_band(sub_band_idx, storage, &mut requirements)?;
+            }
+        }
+    }
+    Ok(requirements)
+}
+
+fn observe_sub_band(
+    sub_band_idx: usize,
+    storage: &DecompositionStorage<'_>,
+    requirements: &mut Tier1Requirements,
+) -> Result<()> {
+    let sub_band = storage
+        .sub_bands
+        .get(sub_band_idx)
+        .ok_or(DecodingError::CodeBlockDecodeFailure)?;
+    let precincts = storage
+        .precincts
+        .get(sub_band.precincts.clone())
+        .ok_or(DecodingError::CodeBlockDecodeFailure)?;
+    for precinct in precincts {
+        let code_blocks = storage
+            .code_blocks
+            .get(precinct.code_blocks.clone())
+            .ok_or(DecodingError::CodeBlockDecodeFailure)?;
+        for code_block in code_blocks {
+            if !code_block_required_by_index(storage, sub_band_idx, code_block) {
+                continue;
+            }
+            match code_block.coding {
+                Some(CodeBlockCoding::Classic) => {
+                    requirements.observe_classic(code_block, storage)?;
+                }
+                Some(CodeBlockCoding::HighThroughput) => {
+                    requirements.observe_ht(code_block, sub_band, storage)?;
+                }
+                None if code_block.number_of_coding_passes == 0 => {}
+                None => return Err(DecodingError::CodeBlockDecodeFailure.into()),
+            }
+        }
+    }
+    Ok(())
+}
+
+fn include_elements<T>(bytes: &mut usize, count: usize) -> Result<()> {
+    let additional = count
+        .checked_mul(size_of::<T>())
+        .ok_or(ValidationError::ImageTooLarge)?;
+    *bytes = bytes
+        .checked_add(additional)
+        .ok_or(ValidationError::ImageTooLarge)?;
+    Ok(())
+}

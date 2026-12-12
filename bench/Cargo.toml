@@ -1,0 +1,22 @@
+[package]
+name = "lamelle-j2k-bench"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Speed and parity of lamelle-j2k against other JPEG 2000 decoders"
+# The comparison libraries are dependencies of this crate only, never of the decoder.
+publish = false
+
+[lints]
+workspace = true
+
+# lamelle-j2k, the j2k crate it derives from (on one thread), and OpenJPEG (C, through
+# openjpeg-sys), lamelle's decoder today. OpenJPEG is not built for WebAssembly, where the bench
+# binary only answers the native harness (`external`).
+[dependencies]
+lamelle-j2k = { path = ".." }
+j2k = { version = "0.15" }
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+openjpeg-sys = { version = "1", default-features = false }

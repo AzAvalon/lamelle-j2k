@@ -1,0 +1,49 @@
+# cargo-fuzz targets of lamelle-j2k (libFuzzer, nightly): `cargo +nightly fuzz run <target>` from
+# the repository root (README.md here). A workspace of its own, built with nightly Rust.
+[package]
+name = "lamelle-j2k-fuzz"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+members = ["."]
+
+[dependencies]
+lamelle-j2k = { path = "..", features = ["fuzzing"] }
+libfuzzer-sys = "0.4"
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "decode"
+path = "fuzz_targets/decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "header"
+path = "fuzz_targets/header.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "icc_profile"
+path = "fuzz_targets/icc_profile.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "reuse"
+path = "fuzz_targets/reuse.rs"
+test = false
+doc = false
+bench = false
