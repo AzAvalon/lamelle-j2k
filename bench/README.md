@@ -46,3 +46,14 @@ scale and the processor family (`1/1 x86_64`, `1/4 aarch64`, `1/8 wasm32`). `mak
 builds the site of `BENCH_OUT` alone in `target/site`, `make bench-preview` serves it, and
 `make rules` runs the script's tests. The corpora come from the prefix `codecs/j2k/` of the corpus
 bucket (`make pull-corpus`, with `R2_BUCKET` and the `AWS_*` variables).
+
+## Pull requests
+
+A pull request carrying the label `bench` runs `make bench-self` (and `make bench-self-wasm`)
+instead of the comparison: lamelle-j2k of the pull request against its base (`BASE`, the merge
+commit's first parent), no other library, on a few corpora (`BENCH_SELF_CORPORA`). Both builds are
+externals of one `run`; each round measures base, pr, pr, base (rows `base-<kernel>`,
+`pr-<kernel>`, and `.2` for the second pass), on one runner. `bench/ci/ab.py` reports PR / base per
+corpus and kernel and flags a cell only past a noise bound; the `report` job puts it in the job
+summary and in one comment on the pull request, replaced on each run. A run by hand takes the
+inputs `mode`, `base` and `reps`.
