@@ -537,8 +537,54 @@ pub(crate) fn mul_add(a: f32, b: f32, c: f32) -> f32 {
     // The 9/7 lifting path must use one rounding step on every CPU target so
     // its output does not change with compile-time FMA availability. Hosted
     // builds use the hardware-backed intrinsic; no-std keeps the libm oracle.
-
+    // WebAssembly has no fused multiply-add: `f32::mul_add` is a library call
+    // there, and the product and sum in `f64` give the same value.
+    #[cfg(target_arch = "wasm32")]
+    return mul_add_in_f64(a, b, c);
+    #[cfg(not(target_arch = "wasm32"))]
     a.mul_add(b, c)
+}
+
+/// [`f32::mul_add`] through `f64`: the product of two `f32` is exact in `f64`, so `a * b + c`
+/// rounds once there, then again to `f32`. The second rounding gives the fused result unless the
+/// first landed on a tie of `f32` (a sum with more than 53 significant bits rounded onto a
+/// half-way point) or below the normal range of `f32`, where it has fewer bits; those take the
+/// library call.
+#[cfg(any(target_arch = "wasm32", test))]
+#[allow(
+    clippy::inline_always,
+    reason = "tiny SIMD and scalar wrappers must disappear inside transform loops"
+)]
+#[inline(always)]
+pub(crate) fn mul_add_in_f64(a: f32, b: f32, c: f32) -> f32 {
+    let wide = f64::from(a) * f64::from(b) + f64::from(c);
+    if f64_rounds_twice_badly(wide.to_bits()) {
+        return a.mul_add(b, c);
+    }
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "the rounding to f32 is the point"
+    )]
+    let narrow = wide as f32;
+    narrow
+}
+
+/// The `f64` bits of [`mul_add_in_f64`] whose rounding to `f32` may differ from one rounding of
+/// the exact value: a tie between two `f32` (the 29 bits below the `f32` significand are
+/// `1000…0`), or a non-zero magnitude under `f32::MIN_POSITIVE`.
+#[cfg(any(target_arch = "wasm32", test))]
+#[allow(
+    clippy::inline_always,
+    reason = "tiny SIMD and scalar wrappers must disappear inside transform loops"
+)]
+#[inline(always)]
+pub(crate) const fn f64_rounds_twice_badly(bits: u64) -> bool {
+    const TIE: u64 = 1 << 28;
+    const BELOW_F32: u64 = (1 << 29) - 1;
+    // the exponent field of 2^-126, f32::MIN_POSITIVE
+    const F32_NORMAL_EXPONENT: u64 = 1023 - 126;
+    let magnitude = bits & !(1 << 63);
+    bits & BELOW_F32 == TIE || (magnitude != 0 && magnitude >> 52 < F32_NORMAL_EXPONENT)
 }
 
 // Hosted builds floor and round with the standard methods: one instruction
@@ -925,5 +971,67 @@ impl<const N: usize> core::ops::DerefMut for SimdBuffer<N> {
     #[inline]
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.data
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{f64_rounds_twice_badly, mul_add_in_f64};
+
+    /// Values where the sum in `f64` lands on a tie of `f32`, under `f32::MIN_POSITIVE`, or on
+    /// zero, then pseudo-random ones at the scales of the wavelet and colour transforms.
+    #[test]
+    fn mul_add_in_f64_is_fused() {
+        let mut cases = vec![
+            (1.0 + f32::EPSILON, 1.0 + f32::EPSILON, -1.0 - f32::EPSILON),
+            // the sum is 1 + 2^-24, half-way between two f32
+            (1.0, f32::EPSILON / 2.0, 1.0),
+            (1.0, 1.0, f32::EPSILON / 2.0),
+            (f32::MIN_POSITIVE, 0.75, f32::MIN_POSITIVE * 0.25),
+            (f32::MIN_POSITIVE, 1e-3, 1e-45),
+            (0.0, -1.0, 0.0),
+            (-0.0, 1.0, -0.0),
+            (f32::MAX, 2.0, -f32::MAX),
+            (f32::INFINITY, 0.0, 1.0),
+            (f32::NAN, 1.0, 1.0),
+        ];
+        let mut state = 0x9e37_79b9_u32;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            f32::from_bits(state)
+        };
+        // Miri interprets the code hundreds of times slower
+        let rounds = if cfg!(miri) { 2_000 } else { 200_000 };
+        for _ in 0..rounds {
+            let (a, b, c) = (next(), next(), next());
+            cases.push((a, b, c));
+            // finite values at the scales of the transforms
+            let unit = |x: f32| {
+                if x.is_finite() {
+                    x.fract() * 512.0
+                } else {
+                    0.5
+                }
+            };
+            cases.push((unit(a), -1.586_134_3, unit(c)));
+            cases.push((unit(a) + unit(b), 0.443_506_85, unit(c)));
+        }
+        for (a, b, c) in cases {
+            let fused = a.mul_add(b, c);
+            let ours = mul_add_in_f64(a, b, c);
+            assert!(
+                fused.to_bits() == ours.to_bits() || (fused.is_nan() && ours.is_nan()),
+                "{a:e} * {b:e} + {c:e}: {fused:e} fused, {ours:e} through f64"
+            );
+        }
+        // 1 + 2^-24, half-way between 1 and the next f32
+        assert!(f64_rounds_twice_badly(
+            (1.0 + f64::from(f32::EPSILON) / 2.0).to_bits()
+        ));
+        assert!(!f64_rounds_twice_badly(0.0_f64.to_bits()));
+        assert!(!f64_rounds_twice_badly((-0.0_f64).to_bits()));
+        assert!(f64_rounds_twice_badly(1e-40_f64.to_bits()));
     }
 }
