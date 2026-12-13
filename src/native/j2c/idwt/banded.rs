@@ -473,7 +473,8 @@ fn synthesize_level_row<S: Simd>(
     clippy::inline_always,
     reason = "specialized with the streaming kernels"
 )]
-#[inline(always)]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn synthesize_level_columns<S: Simd>(
     simd: S,
     level: Level2d<'_>,
@@ -542,7 +543,8 @@ fn synthesize_level_columns<S: Simd>(
     clippy::inline_always,
     reason = "the streaming kernel is specialized at the architecture dispatch boundary"
 )]
-#[inline(always)]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn stream_level<S: Simd>(
     simd: S,
     level: Level2d<'_>,
@@ -696,7 +698,8 @@ const SWEEP_WAVEFRONTS: usize = 2;
     clippy::inline_always,
     reason = "the vertical schedule is specialized with the streaming kernels"
 )]
-#[inline(always)]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn lift_arrivals<S: Simd>(
     simd: S,
     level: Lifting,
@@ -789,7 +792,8 @@ fn lift_arrival<S: Simd>(
     clippy::inline_always,
     reason = "the lifting kernel is specialized inside each SIMD dispatch target"
 )]
-#[inline(always)]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn lift_wavefronts<S: Simd, const STEPS: usize, const ROWS: usize>(
     simd: S,
     rows: &mut impl LevelRows,
@@ -1148,7 +1152,8 @@ pub(super) fn synthesize_band_row(
     clippy::too_many_arguments,
     reason = "the row synthesis is specialized inside each SIMD dispatch target and keeps its geometry, two sources, output, and exact scratch explicit"
 )]
-#[inline(always)]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn synthesize_row<S: Simd>(
     simd: S,
     level: RowGeometry,
@@ -1252,7 +1257,8 @@ fn synthesize_row<S: Simd>(
     clippy::inline_always,
     reason = "the 5/3 tail is specialized with the row synthesis inside each SIMD dispatch target"
 )]
-#[inline(always)]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn synthesize_53_tail<S: Simd>(
     simd: S,
     [low_source, high_source]: [&[f32]; 2],
@@ -1304,7 +1310,8 @@ fn synthesize_53_tail<S: Simd>(
     clippy::inline_always,
     reason = "the lifting kernels are specialized inside each SIMD dispatch target"
 )]
-#[inline(always)]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn lift_row_53_window<S: Simd>(
     simd: S,
     low: &[f32],
@@ -1402,7 +1409,8 @@ fn band_block<S: Simd>(simd: S, band: &[f32], block: usize) -> f32x8<S> {
     clippy::too_many_arguments,
     reason = "the tail keeps its two sources, two scratch bands, reads and scales explicit"
 )]
-#[inline(always)]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn synthesize_97_tail<S: Simd>(
     simd: S,
     [low_source, high_source]: [&[f32]; 2],
@@ -1475,7 +1483,8 @@ fn synthesize_97_tail<S: Simd>(
     clippy::inline_always,
     reason = "the lifting kernels are specialized inside each SIMD dispatch target"
 )]
-#[inline(always)]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn synthesize_row_columns<S: Simd>(
     simd: S,
     level: Level2d<'_>,
@@ -1637,7 +1646,8 @@ fn window_pairs_97(high_len: usize) -> usize {
 /// outputs need. Each sample sees the operations of the multi-pass steps in
 /// [`synthesize_row`].
 // Clippy skips `inline_always` on a body that opens with items.
-#[inline(always)]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn lift_row_97_window<S: Simd>(
     simd: S,
     low: &[f32],
@@ -1765,7 +1775,8 @@ fn load_ghosted(buffer: &mut [f32], source: &[f32]) {
     clippy::inline_always,
     reason = "the lifting step is specialized with its scalar and SIMD operations"
 )]
-#[inline(always)]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn lift_row<S: Simd>(
     simd: S,
     target: &mut [f32],
@@ -1809,7 +1820,8 @@ fn lift_row<S: Simd>(
     clippy::inline_always,
     reason = "the lifting step is specialized with its scalar and SIMD operations"
 )]
-#[inline(always)]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn lift_high_to_row<S: Simd, const SCALE: bool>(
     simd: S,
     high: &mut [f32],

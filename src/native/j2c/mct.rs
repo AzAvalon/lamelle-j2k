@@ -362,7 +362,8 @@ impl DeferredMct {
         clippy::inline_always,
         reason = "RGB8 samples use the same rounding and saturating cast as the standard pack; inlined into each SIMD dispatch target"
     )]
-    #[inline(always)]
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn pack_ict_rgb8_at<const CENTERED: bool, const YCBCR: bool, S: Simd>(
         self,
         simd: S,

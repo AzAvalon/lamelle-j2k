@@ -200,7 +200,8 @@ pub(crate) fn pack_last_level(
     clippy::too_many_arguments,
     reason = "the row stream keeps its geometry, batch, strip choice, and reused scratch explicit"
 )]
-#[inline(always)]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn stream_rows<S: Simd>(
     simd: S,
     levels: &[Level2d<'_>; 3],
