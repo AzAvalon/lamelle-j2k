@@ -39,7 +39,7 @@ default = ["simd"]
 [dependencies]
 thiserror = { version = "2", default-features = false }
 libm = "0.2"
-bytemuck = { version = "1", default-features = false, features = ["extern_crate_alloc"] }
+bytemuck = { version = "1", default-features = false, features = ["extern_crate_alloc", "wasm_simd"] }
 
 # The reference of the golden tests and of the fuzz differential: j2k 0.15.0, from which this
 # crate derives, with its encoder, which makes the fixtures (its rayon pool needs threads: not on
