@@ -1,5 +1,5 @@
-//! The JPEG 2000 benchmark: lamelle-j2k against j2k 0.15 (on one thread) and OpenJPEG (C), at full
-//! size and at 1/2, 1/4 and 1/8 (`reduce` 1, 2 and 3).
+//! The JPEG 2000 benchmark: lamelle-j2k against j2k 0.15 (on one thread), petunia-jpeg2000 (full size
+//! only) and OpenJPEG (C), at full size and at 1/2, 1/4 and 1/8 (`reduce` 1, 2 and 3).
 //!
 //!   lamelle-j2k-bench run --corpus <name>=<dir> ... [--decoders a,b] [--external <id>=<command>]
 //!                         [--rounds 9] [--reps 5] [--reduce 0,1,2] [--scenario <name>]
@@ -185,7 +185,7 @@ fn main() -> std::process::ExitCode {
 mod native {
     use super::{arg, files, fnv1a64, median};
     use lamelle_j2k_bench::Error;
-    use lamelle_j2k_bench::j2k::{DECODERS, decoder, lib};
+    use lamelle_j2k_bench::j2k::{DECODERS, decoder, lib, max_reduce};
     use std::fmt::Write as _;
     use std::path::{Path, PathBuf};
     use std::process::Command;
@@ -371,6 +371,7 @@ mod native {
                             .iter()
                             .map(|(id, cmd)| (id.clone(), None, Some(cmd.clone()))),
                     )
+                    .filter(|(id, ..)| max_reduce(id) >= reduce)
                     .collect();
                 let mut parities = Vec::new();
                 for (id, _, command) in &ids {

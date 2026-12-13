@@ -19,7 +19,7 @@ export const METRICS = {
 export const CODECS = {
   j2k: {
     label: "JPEG 2000", ours: "lamelle-j2k", scalar: "lamelle-j2k-scalar", speed: "mb_per_s",
-    others: ["j2k", "openjpeg"],
+    others: ["j2k", "petunia-jpeg2000", "openjpeg"],
     metrics: ["mb_per_s", "ms_per_tile", "x_vs_j2k", "rss_peak_mib"],
     check: "pixels", against: "j2k",
   },
@@ -35,6 +35,7 @@ export const SERIES = [
   { id: "lamelle-j2k-relaxed", label: "lamelle-j2k, relaxed-simd", lib: "lamelle-j2k", storage: "mem", variant: "relaxed", colour: "--lamelle-relaxed" },
   { id: "lamelle-j2k-scalar", label: "lamelle-j2k, scalar", lib: "lamelle-j2k", storage: "mem", variant: "scalar", colour: "--lamelle-scalar" },
   { id: "j2k", label: "j2k 0.15", lib: "j2k", storage: "mem", variant: "plain", colour: "--j2k" },
+  { id: "petunia-jpeg2000", label: "petunia-jpeg2000", lib: "petunia-jpeg2000", storage: "mem", variant: "plain", colour: "--petunia" },
   { id: "openjpeg", label: "OpenJPEG (C)", lib: "openjpeg", storage: "mem", variant: "plain", colour: "--openjpeg" },
 ];
 

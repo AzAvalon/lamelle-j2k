@@ -20,8 +20,13 @@ allow = [
 
 # BSD-2-Clause: openjpeg-sys (OpenJPEG, the C reference), a dependency of the unpublished
 # benchmark only (bench/), never of the decoder.
+# MPL-2.0 (file-level copyleft): petunia-jpeg2000 and the petunia crates it uses are dependencies
+# of the unpublished benchmark only, never of the decoder.
 exceptions = [
     { name = "openjpeg-sys", allow = ["BSD-2-Clause"] },
+    { name = "petunia-jpeg2000", allow = ["MPL-2.0"] },
+    { name = "petunia-kernels", allow = ["MPL-2.0"] },
+    { name = "petunia-macros", allow = ["MPL-2.0"] },
 ]
 
 [licenses.private]

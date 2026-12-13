@@ -17,10 +17,11 @@ pub fn lib(id: &str) -> &str {
 /// ones run only when `--decoders` names them. On WebAssembly (where the bench binary is only an
 /// external decoder) there is neither OpenJPEG, which is C, nor the `ycbcr-*` ones.
 #[cfg(not(target_family = "wasm"))]
-pub const DECODERS: [(&str, Option<&str>); 7] = [
+pub const DECODERS: [(&str, Option<&str>); 8] = [
     ("lamelle-j2k", None),
     ("lamelle-j2k-scalar", Some("scalar")),
     ("j2k", None),
+    ("petunia-jpeg2000", None),
     ("openjpeg", None),
     // lamelle today: lamelle-j2k's 8-bit decode, then lamelle's pass with OpenSlide's tables
     ("ycbcr-lamelle-today", None),
@@ -32,11 +33,23 @@ pub const DECODERS: [(&str, Option<&str>); 7] = [
 
 /// The decoders of the WebAssembly build.
 #[cfg(target_family = "wasm")]
-pub const DECODERS: [(&str, Option<&str>); 3] = [
+pub const DECODERS: [(&str, Option<&str>); 4] = [
     ("lamelle-j2k", None),
     ("lamelle-j2k-scalar", Some("scalar")),
     ("j2k", None),
+    ("petunia-jpeg2000", None),
 ];
+
+/// The most `reduce` levels a library decodes: petunia-jpeg2000 has no reduced decode, so it is
+/// only timed (and compared) at full size.
+#[must_use]
+pub fn max_reduce(id: &str) -> u8 {
+    if lib(id) == "petunia-jpeg2000" {
+        0
+    } else {
+        u8::MAX
+    }
+}
 
 /// One decoder, reused from file to file.
 pub trait Decode {
@@ -75,6 +88,7 @@ pub fn decoder(id: &str) -> Result<Box<dyn Decode>, Error> {
             px: Vec::new(),
         }),
         "j2k" => Box::new(J2k(j2k::J2kScratchPool::new())),
+        "petunia-jpeg2000" => Box::new(Petunia),
         #[cfg(not(target_family = "wasm"))]
         "openjpeg" => Box::new(OpenJpeg),
         _ => return Err(format!("unknown decoder {id}").into()),
@@ -164,6 +178,29 @@ impl Decode for J2k {
         let stride = w * usize::from(info.components) * if wide { 2 } else { 1 };
         out.resize(stride * h, 0);
         decoder.decode_scaled_into(&mut self.0, out, stride, format, scale)?;
+        Ok(())
+    }
+}
+
+/// petunia-jpeg2000 (pure Rust): `decode_tile_u8` for 8-bit images, `decode_tile_u16` for deeper
+/// ones (its samples scaled to the full 16-bit range). Its tile is moved into `out`. It has no
+/// reduced decode.
+struct Petunia;
+
+impl Decode for Petunia {
+    fn decode(&mut self, data: &[u8], reduce: u8, out: &mut Vec<u8>) -> Result<(), Error> {
+        if reduce != 0 {
+            return Err("petunia-jpeg2000 has no reduced decode".into());
+        }
+        *out = if lamelle_j2k::read_header(data)?.bit_depth > 8 {
+            petunia_jpeg2000::decode_tile_u16(data)
+                .map_err(|e| e.to_string())?
+                .data
+        } else {
+            petunia_jpeg2000::decode_tile_u8(data)
+                .map_err(|e| e.to_string())?
+                .data
+        };
         Ok(())
     }
 }
