@@ -11,12 +11,14 @@ publish = false
 [lints]
 workspace = true
 
-# lamelle-j2k, the j2k crate it derives from (on one thread), and OpenJPEG (C, through
-# openjpeg-sys), lamelle's decoder today. OpenJPEG is not built for WebAssembly, where the bench
+# lamelle-j2k, the j2k crate it derives from (on one thread), petunia-jpeg2000 (pure Rust, at its
+# latest release; MPL-2.0, a dependency of this unpublished crate only: deny.toml) and OpenJPEG (C,
+# through openjpeg-sys), lamelle's decoder today. OpenJPEG is not built for WebAssembly, where the bench
 # binary only answers the native harness (`external`).
 [dependencies]
 lamelle-j2k = { path = ".." }
 j2k = { version = "0.15" }
+petunia-jpeg2000 = { version = "0.1.2" }
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 openjpeg-sys = { version = "1", default-features = false }
