@@ -1,12 +1,12 @@
 name: Benchmark
 
-# lamelle-j2k-bench (bench/README.md): lamelle-j2k, j2k 0.15 and OpenJPEG on the corpora, at full
+# lamelle-j2k-bench (bench/README.md): lamelle-j2k, j2k 0.15, petunia-jpeg2000 and OpenJPEG on the corpora, at full
 # size and 1/2, 1/4 and 1/8, on one core, each decoder's pixels checked against j2k's before it is
 # timed (a difference of lamelle-j2k fails the job). One job per runner, each a `make` target:
 #
 #   arm64   GitHub's 4-vCPU Arm runner (ubuntu-26.04-arm): `make bench`;
 #   x86-64  GitHub's x86-64 runner (ubuntu-26.04): `make bench`, the AVX2 kernels;
-#   wasm    the same x86-64 runner: `make bench-wasm`, lamelle-j2k and j2k built for wasm32-wasip1
+#   wasm    the same x86-64 runner: `make bench-wasm`, lamelle-j2k, j2k and petunia-jpeg2000 built for wasm32-wasip1
 #           (simd128, simd128 with relaxed-simd, neither) and run by the CI image's Node.js 24.
 #
 # Two modes (by hand: the input `mode`):

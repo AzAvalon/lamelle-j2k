@@ -1,7 +1,8 @@
 # lamelle-j2k-bench
 
-Speed and parity of lamelle-j2k against j2k 0.15 (on one thread) and OpenJPEG (C, through
-openjpeg-sys), at full size and at 1/2 and 1/4.
+Speed and parity of lamelle-j2k against j2k 0.15 (on one thread), petunia-jpeg2000 (pure Rust, full
+size only: it has no reduced decode) and OpenJPEG (C, through openjpeg-sys), at full size and at 1/2
+and 1/4.
 
 ```sh
 cargo build --release -p lamelle-j2k-bench
@@ -33,9 +34,9 @@ itself such a command.
 `make bench-wasm` builds the bench binary for wasm32-wasip1 three times (with simd128, with
 simd128 and relaxed-simd, and with neither) and runs it under Node.js 24 or newer
 (`tools/wasi-run.mjs`). Each build is an external decoder of the native harness: `lamelle-j2k`
-(variant `simd`, `relaxed` or `scalar`) and `j2k`, on the same corpora and scales, with their
-samples checked against j2k's hashes. OpenJPEG and the `ycbcr-*` decoders are not built for
-WebAssembly (OpenJPEG is C). Results go to `BENCH_WASM_OUT` (default `target/bench-wasm`).
+(variant `simd`, `relaxed` or `scalar`), `j2k` and `petunia-jpeg2000` (full size only), on the same
+corpora and scales, with their samples checked against j2k's hashes. OpenJPEG and the `ycbcr-*`
+decoders are not built for WebAssembly (OpenJPEG is C). Results go to `BENCH_WASM_OUT` (default `target/bench-wasm`).
 
 ## The site
 

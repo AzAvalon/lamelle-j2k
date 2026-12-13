@@ -159,7 +159,7 @@ check-corpus:
 	cd $(CORPUS_DIR) && grep -v '^#' $(CURDIR)/bench/corpus-j2k.tsv | awk -F'\t' '{print $$2 "  " $$1}' \
 		| sha256sum --check --quiet
 
-## The benchmark (bench/README.md): lamelle-j2k, j2k 0.15 and OpenJPEG on each corpus of
+## The benchmark (bench/README.md): lamelle-j2k, j2k 0.15, petunia-jpeg2000 (full size only) and OpenJPEG on each corpus of
 ## BENCH_CORPORA, at full size and 1/2, 1/4 and 1/8, on core BENCH_CPU; pixels checked against
 ## j2k's first. Results (cells.tsv, results.md, and summary.json for the site) in BENCH_OUT.
 bench:
@@ -169,18 +169,18 @@ bench:
 		--flags "$$(rustc -V), RUSTFLAGS from .cargo/config.toml" --out $(BENCH_OUT)
 
 ## The same on WebAssembly (wasm32-wasip1) under Node.js 24 (tools/wasi-run.mjs): lamelle-j2k with
-## simd128, with simd128 and relaxed-simd, and without either, and j2k 0.15. External decoders of
+## simd128, with simd128 and relaxed-simd, and without either, j2k 0.15 and petunia-jpeg2000 (full size only). External decoders of
 ## the native harness (pixels checked against j2k's hashes), scenario "<scale> wasm32". OpenJPEG
 ## is not here: it is C, and a C toolchain for wasm32 (wasi-sdk) is not something the benchmark
 ## asks for. Results in BENCH_WASM_OUT. A side: <id>:<wasm>:<decoder>.
 WASM_BENCH = target/wasm32-wasip1/release/lamelle-j2k-bench.wasm
 WASM_BENCH_SCALAR = target/wasm-scalar/wasm32-wasip1/release/lamelle-j2k-bench.wasm
 WASM_BENCH_RELAXED = target/wasm-relaxed/wasm32-wasip1/release/lamelle-j2k-bench.wasm
-WASM_DECODERS = lamelle-j2k@simd lamelle-j2k@relaxed lamelle-j2k@scalar j2k
+WASM_DECODERS = lamelle-j2k@simd lamelle-j2k@relaxed lamelle-j2k@scalar j2k petunia-jpeg2000
 WASM_SIDES = lamelle-j2k@simd:$(WASM_BENCH):lamelle-j2k \
 	lamelle-j2k@relaxed:$(WASM_BENCH_RELAXED):lamelle-j2k \
 	lamelle-j2k@scalar:$(WASM_BENCH_SCALAR):lamelle-j2k \
-	j2k:$(WASM_BENCH):j2k
+	j2k:$(WASM_BENCH):j2k petunia-jpeg2000:$(WASM_BENCH):petunia-jpeg2000
 bench-wasm:
 	$(NODE_CHECK)
 	rustup target add wasm32-wasip1

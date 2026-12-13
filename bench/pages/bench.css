@@ -7,6 +7,7 @@
   --lamelle-relaxed: #000000; /* lamelle-j2k, WebAssembly relaxed-simd: black (white in dark) */
   --j2k: #e69f00;             /* j2k 0.15: orange */
   --openjpeg: #d55e00;        /* OpenJPEG (C): vermilion */
+  --petunia: #009e73;         /* petunia-jpeg2000: bluish green */
 }
 .viz-root, :root {
   color-scheme: light;
