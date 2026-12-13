@@ -78,6 +78,13 @@ pub(crate) fn ycbcr_to_rgb_deep([y, cb, cr]: [i32; 3], bits: u8) -> [i32; 3] {
 
 #[cfg(test)]
 mod tests {
+    /// How far apart the sampled values of an exhaustive loop are: 1 (every value) natively; under
+    /// Miri, which interprets the code hundreds of times slower, a coarse grid that still holds
+    /// both ends of the range (`255 = 15 * 17`, `4095 = 15 * 273`, `65535 = 15 * 4369`).
+    const fn grid(native: usize, miri: usize) -> usize {
+        if cfg!(miri) { miri } else { native }
+    }
+
     use super::{ycbcr_to_rgb, ycbcr_to_rgb_deep};
 
     /// lamelle's `YcbcrTables::openslide` (crates/lamelle/src/codecs/ycbcr.rs), as it is.
@@ -137,11 +144,11 @@ mod tests {
     #[test]
     fn matches_openslide_tables_everywhere() {
         let tables = YcbcrTables::openslide();
-        for cb in 0..=255_u8 {
-            for cr in 0..=255_u8 {
+        for cb in (0..=255_u8).step_by(grid(1, 17)) {
+            for cr in (0..=255_u8).step_by(grid(1, 17)) {
                 let formula = openslide_formula([0, i32::from(cb), i32::from(cr)]);
                 assert_eq!(formula, tables.delta(cb, cr), "cb {cb} cr {cr}");
-                for y in 0..=255_u8 {
+                for y in (0..=255_u8).step_by(grid(1, 5)) {
                     assert_eq!(
                         ycbcr_to_rgb([y, cb, cr]),
                         tables.rgb(i32::from(y), cb, cr),
@@ -155,8 +162,8 @@ mod tests {
     /// The deep formula at 8 bits is OpenSlide's tables too.
     #[test]
     fn deep_at_8_bits_matches_the_tables() {
-        for cb in 0..=255_u8 {
-            for cr in 0..=255_u8 {
+        for cb in (0..=255_u8).step_by(grid(1, 17)) {
+            for cr in (0..=255_u8).step_by(grid(1, 17)) {
                 for y in [0_u8, 1, 37, 128, 200, 254, 255] {
                     let deep = ycbcr_to_rgb_deep([y, cb, cr].map(i32::from), 8);
                     assert_eq!(
@@ -213,8 +220,8 @@ mod tests {
     #[test]
     fn deep_at_12_bits_is_the_formula() {
         let mut ties = 0;
-        for cb in 0..4096 {
-            for cr in 0..4096 {
+        for cb in (0..4096).step_by(grid(1, 273)) {
+            for cr in (0..4096).step_by(grid(1, 273)) {
                 for y in [0, 2048, 4095] {
                     ties += check_deep([y, cb, cr], 12);
                 }
@@ -230,8 +237,8 @@ mod tests {
             .step_by(251)
             .chain([65535, 32767, 32768])
             .collect();
-        for full in 0..65536 {
-            for &other in &spread {
+        for full in (0..65536).step_by(grid(1, 4369)) {
+            for &other in spread.iter().step_by(grid(1, 17)) {
                 for y in [0, 1, 32768, 65534, 65535] {
                     check_deep([y, full, other], 16);
                     check_deep([y, other, full], 16);

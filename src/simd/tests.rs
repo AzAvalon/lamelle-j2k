@@ -44,7 +44,15 @@ fn values() -> Vec<f32> {
 }
 
 fn bits(lanes: [f32; 8]) -> [u32; 8] {
-    lanes.map(f32::to_bits)
+    // Miri picks the sign and the payload of a NaN result at random, as the language allows: under
+    // Miri every NaN is the same value. Natively the bits are compared as they are.
+    lanes.map(|lane| {
+        if cfg!(miri) && lane.is_nan() {
+            f32::NAN.to_bits()
+        } else {
+            lane.to_bits()
+        }
+    })
 }
 
 fn check<S: Simd>(simd: S) {
@@ -255,9 +263,11 @@ fn dequantizing_quad_pairs_give_the_reference_values() {
 fn check_ycbcr_everywhere<S: Simd>(simd: S) {
     let scalar = ScalarSimd;
     let (mut out, mut scalar_out) = ([0_u8; 24], [0_u8; 24]);
-    for cb in 0..256 {
-        for cr in 0..256 {
-            for y in (0..256).step_by(8) {
+    // Miri interprets the code hundreds of times slower: a coarse grid with both ends of the range
+    let grid = if cfg!(miri) { 17 } else { 1 };
+    for cb in (0..256).step_by(grid) {
+        for cr in (0..256).step_by(grid) {
+            for y in (0..256).step_by(8 * grid.min(2)) {
                 let lanes: [[f32; 8]; 3] = [
                     core::array::from_fn(|lane| (y + lane) as f32),
                     core::array::from_fn(|lane| cb as f32 + [0.0, 0.5, -0.5, 0.49][lane % 4]),
