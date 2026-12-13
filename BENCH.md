@@ -174,54 +174,64 @@ by that of lamelle-j2k with simd128. OpenJPEG is not built for wasm32.
 
 | Corpus | Scale | lamelle-j2k, simd128 | lamelle-j2k, relaxed-simd | lamelle-j2k, no simd128 | j2k 0.15 | petunia-jpeg2000 | ÷ j2k | ÷ petunia |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
-| svs33003-l0 (60) | full | 4.747 | 4.798 | 5.992 | 5.463 | 3.218 | ×1.15 | ×0.68 |
-| svs33003-l0 (60) | 1/2 | 1.574 | 1.568 | 1.958 | 1.770 | – | ×1.12 | – |
-| svs33003-l0 (60) | 1/4 | 0.545 | 0.621 | 0.725 | 0.641 | – | ×1.18 | – |
-| svs33003-l0 (60) | 1/8 | 0.387 | 0.381 | 0.367 | 0.286 | – | ×0.74 | – |
-| svs33003-l1 (60) | full | 4.351 | 4.387 | 5.558 | 4.969 | 2.891 | ×1.14 | ×0.66 |
-| svs33003-l1 (60) | 1/2 | 1.577 | 1.572 | 1.972 | 1.750 | – | ×1.11 | – |
-| svs33003-l1 (60) | 1/4 | 0.595 | 0.566 | 0.744 | 0.640 | – | ×1.08 | – |
-| svs33003-l1 (60) | 1/8 | 0.385 | 0.358 | 0.361 | 0.293 | – | ×0.76 | – |
-| svs33005-l0 (60) | full | 4.997 | 4.990 | 6.021 | 4.598 | 1.940 | ×0.92 | ×0.39 |
-| svs33005-l0 (60) | 1/2 | 1.801 | 1.792 | 2.193 | 1.864 | – | ×1.04 | – |
-| svs33005-l0 (60) | 1/4 | 0.837 | 0.851 | 0.953 | 0.845 | – | ×1.01 | – |
-| svs33005-l0 (60) | 1/8 | 0.449 | 0.431 | 0.450 | 0.379 | – | ×0.85 | – |
-| svs33005-l1 (60) | full | 4.896 | 4.971 | 6.054 | 4.604 | 1.926 | ×0.94 | ×0.39 |
-| svs33005-l1 (60) | 1/2 | 1.754 | 1.742 | 2.143 | 1.827 | – | ×1.04 | – |
-| svs33005-l1 (60) | 1/4 | 0.724 | 0.820 | 0.824 | 0.703 | – | ×0.97 | – |
-| svs33005-l1 (60) | 1/8 | 0.349 | 0.409 | 0.405 | 0.293 | – | ×0.84 | – |
-| vsi (60) | full | 19.845 | 19.532 | 24.055 | 18.173 | 6.691 | ×0.92 | ×0.34 |
-| vsi (60) | 1/2 | 6.863 | 6.840 | 8.084 | 7.105 | – | ×1.04 | – |
-| vsi (60) | 1/4 | 2.542 | 2.580 | 2.878 | 2.637 | – | ×1.04 | – |
-| vsi (60) | 1/8 | 0.965 | 0.984 | 1.093 | 1.036 | – | ×1.07 | – |
-| g16-lossless (4) | full | 11.589 | 11.495 | 11.653 | 11.648 | 10.671 | ×1.01 | ×0.92 |
-| g16-lossless (4) | 1/2 | 5.471 | 5.464 | 5.145 | 2.981 | – | ×0.54 | – |
-| rgb16-lossy (4) | full | 38.125 | 38.124 | 38.530 | 37.949 | 34.811 | ×1.00 | ×0.91 |
-| rgb16-lossy (4) | 1/2 | 9.804 | 9.860 | 9.846 | 9.755 | – | ×1.00 | – |
-| ht-g16-lossless (4) | full | 0.996 | 1.150 | 1.204 | 0.899 | 1.020 | ×0.90 | ×1.02 |
-| ht-g16-lossless (4) | 1/2 | 0.300 | 0.242 | 0.256 | 0.222 | – | ×0.74 | – |
-| ht-rgb8-lossless (20) | full | 2.075 | 2.076 | 3.077 | 2.152 | 1.670 | ×1.04 | ×0.80 |
-| ht-rgb8-lossless (20) | 1/2 | 1.015 | 1.016 | 1.411 | 1.002 | – | ×0.99 | – |
-| ht-rgb8-lossy (20) | full | 3.711 | 3.627 | 4.744 | 3.485 | 1.337 | ×0.94 | ×0.36 |
-| ht-rgb8-lossy (20) | 1/2 | 1.054 | 1.053 | 1.340 | 1.179 | – | ×1.12 | – |
-| ht5-g16-lossless (4) | full | 3.368 | 3.193 | 2.017 | 1.975 | 1.059 | ×0.59 | ×0.31 |
-| ht5-g16-lossless (4) | 1/2 | 0.534 | 0.542 | 1.118 | 0.309 | – | ×0.58 | – |
-| ht5-g16-lossless (4) | 1/4 | 0.180 | 0.177 | 0.199 | 0.156 | – | ×0.87 | – |
-| ht5-g16-lossless (4) | 1/8 | 0.081 | 0.080 | 0.082 | 0.079 | – | ×0.98 | – |
-| ht5-rgb8-lossless (20) | full | 2.197 | 2.161 | 3.127 | 2.352 | 1.760 | ×1.07 | ×0.80 |
-| ht5-rgb8-lossless (20) | 1/2 | 1.382 | 1.284 | 1.357 | 1.030 | – | ×0.74 | – |
-| ht5-rgb8-lossless (20) | 1/4 | 0.846 | 0.832 | 0.847 | 0.971 | – | ×1.15 | – |
-| ht5-rgb8-lossless (20) | 1/8 | 0.148 | 0.152 | 0.148 | 0.165 | – | ×1.12 | – |
-| ht5-rgb8-lossy (20) | full | 4.662 | 4.545 | 5.703 | 3.666 | 1.402 | ×0.79 | ×0.30 |
-| ht5-rgb8-lossy (20) | 1/2 | 1.558 | 1.492 | 2.064 | 1.416 | – | ×0.91 | – |
-| ht5-rgb8-lossy (20) | 1/4 | 0.972 | 0.818 | 0.993 | 0.972 | – | ×1.00 | – |
-| ht5-rgb8-lossy (20) | 1/8 | 0.217 | 0.233 | 0.192 | 0.171 | – | ×0.79 | – |
+| svs33003-l0 (60) | full | 4.231 | 4.231 | 6.122 | 5.489 | 3.199 | ×1.30 | ×0.76 |
+| svs33003-l0 (60) | 1/2 | 1.452 | 1.447 | 1.898 | 1.768 | – | ×1.22 | – |
+| svs33003-l0 (60) | 1/4 | 0.658 | 0.624 | 0.623 | 0.636 | – | ×0.97 | – |
+| svs33003-l0 (60) | 1/8 | 0.386 | 0.354 | 0.346 | 0.305 | – | ×0.79 | – |
+| svs33003-l1 (60) | full | 3.836 | 3.850 | 5.708 | 4.960 | 2.913 | ×1.29 | ×0.76 |
+| svs33003-l1 (60) | 1/2 | 1.445 | 1.450 | 1.909 | 1.753 | – | ×1.21 | – |
+| svs33003-l1 (60) | 1/4 | 0.665 | 0.677 | 0.645 | 0.677 | – | ×1.02 | – |
+| svs33003-l1 (60) | 1/8 | 0.372 | 0.351 | 0.345 | 0.311 | – | ×0.84 | – |
+| svs33005-l0 (60) | full | 3.496 | 3.512 | 5.714 | 4.620 | 1.905 | ×1.32 | ×0.54 |
+| svs33005-l0 (60) | 1/2 | 1.607 | 1.618 | 2.120 | 1.891 | – | ×1.18 | – |
+| svs33005-l0 (60) | 1/4 | 0.805 | 0.820 | 0.826 | 0.859 | – | ×1.07 | – |
+| svs33005-l0 (60) | 1/8 | 0.425 | 0.436 | 0.412 | 0.382 | – | ×0.90 | – |
+| svs33005-l1 (60) | full | 3.493 | 3.510 | 5.761 | 4.612 | 1.914 | ×1.32 | ×0.55 |
+| svs33005-l1 (60) | 1/2 | 1.568 | 1.568 | 2.080 | 1.829 | – | ×1.17 | – |
+| svs33005-l1 (60) | 1/4 | 0.783 | 0.750 | 0.697 | 0.702 | – | ×0.90 | – |
+| svs33005-l1 (60) | 1/8 | 0.403 | 0.372 | 0.377 | 0.297 | – | ×0.74 | – |
+| vsi (60) | full | 13.180 | 13.239 | 23.573 | 18.230 | 6.736 | ×1.38 | ×0.51 |
+| vsi (60) | 1/2 | 5.821 | 5.806 | 8.360 | 7.076 | – | ×1.22 | – |
+| vsi (60) | 1/4 | 2.292 | 2.295 | 2.875 | 2.661 | – | ×1.16 | – |
+| vsi (60) | 1/8 | 0.951 | 0.922 | 1.091 | 1.034 | – | ×1.09 | – |
+| g16-lossless (4) | full | 11.770 | 11.725 | 11.767 | 11.462 | 10.589 | ×0.97 | ×0.90 |
+| g16-lossless (4) | 1/2 | 5.468 | 5.473 | 5.498 | 2.980 | – | ×0.54 | – |
+| rgb16-lossy (4) | full | 37.386 | 37.447 | 38.845 | 37.880 | 34.758 | ×1.01 | ×0.93 |
+| rgb16-lossy (4) | 1/2 | 9.753 | 9.799 | 9.847 | 9.745 | – | ×1.00 | – |
+| ht-g16-lossless (4) | full | 0.902 | 0.819 | 1.019 | 0.908 | 1.013 | ×1.01 | ×1.12 |
+| ht-g16-lossless (4) | 1/2 | 0.184 | 0.182 | 0.266 | 0.222 | – | ×1.21 | – |
+| ht-rgb8-lossless (20) | full | 1.776 | 1.768 | 3.119 | 2.367 | 1.679 | ×1.33 | ×0.95 |
+| ht-rgb8-lossless (20) | 1/2 | 0.527 | 0.636 | 1.459 | 1.077 | – | ×2.04 | – |
+| ht-rgb8-lossy (20) | full | 2.701 | 2.768 | 5.075 | 3.475 | 1.354 | ×1.29 | ×0.50 |
+| ht-rgb8-lossy (20) | 1/2 | 1.005 | 0.975 | 1.424 | 1.181 | – | ×1.18 | – |
+| ht5-g16-lossless (4) | full | 1.089 | 2.292 | 1.125 | 2.458 | 1.079 | ×2.26 | ×0.99 |
+| ht5-g16-lossless (4) | 1/2 | 0.284 | 0.295 | 0.405 | 0.326 | – | ×1.15 | – |
+| ht5-g16-lossless (4) | 1/4 | 0.148 | 0.142 | 0.161 | 0.146 | – | ×0.99 | – |
+| ht5-g16-lossless (4) | 1/8 | 0.075 | 0.074 | 0.081 | 0.076 | – | ×1.01 | – |
+| ht5-rgb8-lossless (20) | full | 1.705 | 1.664 | 3.094 | 2.350 | 1.765 | ×1.38 | ×1.03 |
+| ht5-rgb8-lossless (20) | 1/2 | 0.974 | 1.013 | 1.362 | 1.061 | – | ×1.09 | – |
+| ht5-rgb8-lossless (20) | 1/4 | 0.887 | 1.247 | 0.882 | 1.050 | – | ×1.18 | – |
+| ht5-rgb8-lossless (20) | 1/8 | 0.159 | 0.159 | 0.148 | 0.166 | – | ×1.05 | – |
+| ht5-rgb8-lossy (20) | full | 2.948 | 2.957 | 5.546 | 3.695 | 1.400 | ×1.25 | ×0.48 |
+| ht5-rgb8-lossy (20) | 1/2 | 1.313 | 1.265 | 2.115 | 1.429 | – | ×1.09 | – |
+| ht5-rgb8-lossy (20) | 1/4 | 0.768 | 0.765 | 0.979 | 1.046 | – | ×1.36 | – |
+| ht5-rgb8-lossy (20) | 1/8 | 0.197 | 0.189 | 0.175 | 0.175 | – | ×0.89 | – |
 
-On WebAssembly lamelle-j2k is slower than petunia-jpeg2000 in 12 of the 13 full-size cells (×0.30
-to ×0.92; only ht-g16-lossless is level, ×1.02) and slower than j2k in 21 of the 42 cells (×0.54 to
-×0.99), mostly at 1/8, on HTJ2K and on 16-bit gray. It is faster than j2k in the others (up to
-×1.18). simd128 is faster than no simd128 in most cells but not in all (eight cells, among them
-svs33003 at 1/8 and several HTJ2K ones, are slower with it); relaxed-simd changes little.
+On WebAssembly lamelle-j2k is faster than j2k in 32 of the 42 cells (up to ×2.26) and slower in
+10 (×0.54 to ×0.99): at 1/4 and 1/8 of svs33003 and svs33005, on g16-lossless, at 1/4 of
+ht5-g16-lossless and at 1/8 of ht5-rgb8-lossy. Those decodes take a few milliseconds, and on one
+core Node.js spends a good part of them compiling the hot functions (its optimising compiler
+runs on the same core); g16-lossless at 1/2 decodes in the same time as j2k once compiled.
+Against petunia-jpeg2000 at full size it is faster on ht-g16-lossless (×1.12) and
+ht5-rgb8-lossless (×1.03), level on ht5-g16-lossless (×0.99) and slower on the others: ×0.90 to
+×0.95 on g16-lossless, rgb16-lossy and ht-rgb8-lossless, ×0.76 on svs33003, and ×0.48 to ×0.55 on
+the 9/7 corpora (svs33005, vsi, ht-rgb8-lossy, ht5-rgb8-lossy). lamelle-j2k gives j2k's pixels,
+whose 9/7 wavelet and colour transforms round each multiply-add once (fused). simd128 has no
+fused multiply-add: lamelle-j2k computes it in `f64` (exact but on rare ties of `f32`, which
+take the library call), several instructions where petunia-jpeg2000, which does not give j2k's
+pixels on lossy files, takes a multiply and an add. With relaxed-simd the numbers are about the same:
+its multiply-add may or may not be fused, so it is not used. The native kernels are unchanged
+by the WebAssembly work: the x86-64 and arm64 numbers above stand.
 
 ### Pixels
 
