@@ -43,6 +43,44 @@ fn values() -> Vec<f32> {
     values
 }
 
+/// Lanes of `mul_add` whose sum in `f64` lands on a tie of `f32` or under its normal range, and
+/// ordinary ones beside them.
+fn mul_add_edges() -> [[f32; 8]; 3] {
+    let half_epsilon = f32::EPSILON / 2.0;
+    [
+        [
+            1.0,
+            3.0,
+            f32::MIN_POSITIVE,
+            1.0,
+            -1.0,
+            f32::MIN_POSITIVE,
+            1.0,
+            2.0,
+        ],
+        [
+            half_epsilon,
+            0.25,
+            0.75,
+            1.0,
+            half_epsilon,
+            1.0 - half_epsilon,
+            1.0,
+            half_epsilon,
+        ],
+        [
+            1.0,
+            1.0,
+            f32::MIN_POSITIVE * 0.25,
+            half_epsilon,
+            -1.0,
+            0.0,
+            -1.0,
+            4.0,
+        ],
+    ]
+}
+
 fn bits(lanes: [f32; 8]) -> [u32; 8] {
     // Miri picks the sign and the payload of a NaN result at random, as the language allows: under
     // Miri every NaN is the same value. Natively the bits are compared as they are.
@@ -75,6 +113,9 @@ fn check<S: Simd>(simd: S) {
         same(simd.mul(a, b), scalar.mul(sa, sb), "mul");
         same(simd.div(a, b), scalar.div(sa, sb), "div");
         same(simd.mul_add(a, b, c), scalar.mul_add(sa, sb, sc), "mul_add");
+        // one rounding of the exact value, as `f32::mul_add`
+        let fused: [f32; 8] = core::array::from_fn(|i| sa[i].mul_add(sb[i], sc[i]));
+        same(simd.mul_add(a, b, c), fused, "mul_add fused");
         same(simd.floor(a), scalar.floor(sa), "floor");
         same(
             simd.round_ties_even(a),
@@ -115,6 +156,10 @@ fn check<S: Simd>(simd: S) {
         scalar.store_ycbcr_rgb8([sa, sb, sc], &mut scalar_out);
         assert_eq!(out, scalar_out, "store_ycbcr_rgb8 at {at}");
     }
+    let [a, b, c] = mul_add_edges();
+    let fused: [f32; 8] = core::array::from_fn(|i| a[i].mul_add(b[i], c[i]));
+    let vector = simd.mul_add(simd.load(&a), simd.load(&b), simd.load(&c));
+    assert_eq!(bits(simd.to_array(vector)), bits(fused), "mul_add edges");
 }
 
 #[test]
@@ -291,5 +336,65 @@ fn ycbcr_store_gives_the_scalar_bytes_everywhere() {
         super::Isa::Neon(token) => check_ycbcr_everywhere(token),
         #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
         super::Isa::Simd128(token) => check_ycbcr_everywhere(token),
+    }
+}
+
+/// `mul_add` on pseudo-random bit patterns (subnormals, infinities and NaN among them) and
+/// on products near the bottom of the normal range, against [`f32::mul_add`].
+fn check_mul_add_bits<S: Simd>(simd: S) {
+    let mut state = 0x2545_f491_4f6c_dd1d_u64;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    // Miri interprets the code hundreds of times slower
+    let rounds = if cfg!(miri) { 500 } else { 50_000 };
+    for round in 0..rounds {
+        let lanes = |next: &mut dyn FnMut() -> u64| -> [f32; 8] {
+            core::array::from_fn(|_| {
+                let bits = next() as u32;
+                // every other round, magnitudes near f32::MIN_POSITIVE
+                if round % 2 == 0 {
+                    f32::from_bits(bits)
+                } else {
+                    f32::from_bits((bits & 0x81FF_FFFF) | 0x1E00_0000)
+                }
+            })
+        };
+        let (a, b, c) = (lanes(&mut next), lanes(&mut next), lanes(&mut next));
+        let c = if round % 2 == 0 {
+            c
+        } else {
+            c.map(|x| x * f32::MIN_POSITIVE)
+        };
+        let fused: [f32; 8] = core::array::from_fn(|i| a[i].mul_add(b[i], c[i]));
+        let got = simd.to_array(simd.mul_add(simd.load(&a), simd.load(&b), simd.load(&c)));
+        for lane in 0..8 {
+            assert!(
+                got[lane].to_bits() == fused[lane].to_bits()
+                    || (got[lane].is_nan() && fused[lane].is_nan()),
+                "{:e} * {:e} + {:e}: {:e}, fused {:e}",
+                a[lane],
+                b[lane],
+                c[lane],
+                got[lane],
+                fused[lane]
+            );
+        }
+    }
+}
+
+#[test]
+fn mul_add_is_fused() {
+    match super::Isa::current() {
+        super::Isa::Scalar => check_mul_add_bits(ScalarSimd),
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        super::Isa::Avx2(token) => token.vectorize(|| check_mul_add_bits(token)),
+        #[cfg(target_arch = "aarch64")]
+        super::Isa::Neon(token) => check_mul_add_bits(token),
+        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+        super::Isa::Simd128(token) => check_mul_add_bits(token),
     }
 }

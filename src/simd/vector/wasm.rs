@@ -1,5 +1,6 @@
 //! WebAssembly `simd128`: two 128-bit vectors of four lanes, when the module is built with it.
-//! It has no fused multiply-add, so [`Simd::mul_add`] runs lane by lane.
+//! It has no fused multiply-add: [`Simd::mul_add`] computes in `f64`, which gives the fused result
+//! but in rare lanes, which run lane by lane.
 
 use core::arch::wasm32::*;
 
@@ -49,6 +50,50 @@ fn quantize_u8(value: v128) -> v128 {
     let floor = f32x4_floor(value);
     let up = f32x4_ge(f32x4_sub(value, floor), f32x4_splat(0.5));
     i32x4_trunc_sat_f32x4(f32x4_add(floor, v128_and(up, f32x4_splat(1.0))))
+}
+
+/// `a * b + c` of two lanes in `f64` ([`crate::native::math::mul_add_in_f64`]), and the lanes
+/// that land on a tie of `f32`.
+#[inline(always)]
+fn mul_add_f64x2(a: v128, b: v128, c: v128) -> (v128, v128) {
+    let wide = f64x2_add(f64x2_mul(a, b), c);
+    let tie = i64x2_eq(
+        v128_and(wide, i64x2_splat((1 << 29) - 1)),
+        i64x2_splat(1 << 28),
+    );
+    (f32x4_demote_f64x2_zero(wide), tie)
+}
+
+/// [`crate::native::math::mul_add_in_f64`] on four lanes: the result, and a mask of the lanes
+/// that need the fused operation instead (non-zero when any does). Those are the ties of `f32`
+/// and the results in `0 < |x| <= f32::MIN_POSITIVE`, where `f32` has fewer bits than the tie
+/// test assumes. A sum in `f64` that rounds to zero is exact or far from a tie: the product of
+/// two `f32` has at most 48 significant bits, and the `f32` it is added to is a multiple of
+/// 2^-149, so a sum below 2^-149 that is not exact in `f64` cannot be within 2^-203 of 2^-150.
+#[inline(always)]
+fn mul_add_in_f64(a: v128, b: v128, c: v128) -> (v128, v128) {
+    let low = |x: v128| f64x2_promote_low_f32x4(x);
+    let high = |x: v128| f64x2_promote_low_f32x4(i32x4_shuffle::<2, 3, 2, 3>(x, x));
+    let (first, first_tie) = mul_add_f64x2(low(a), low(b), low(c));
+    let (second, second_tie) = mul_add_f64x2(high(a), high(b), high(c));
+    let narrow = i32x4_shuffle::<0, 1, 4, 5>(first, second);
+    // 0 < |narrow| <= f32::MIN_POSITIVE, as integers: the bits minus one below its bits
+    let tiny = u32x4_lt(
+        i32x4_sub(f32x4_abs(narrow), i32x4_splat(1)),
+        u32x4_splat(f32::MIN_POSITIVE.to_bits()),
+    );
+    (narrow, v128_or(v128_or(first_tie, second_tie), tiny))
+}
+
+/// [`Simd::mul_add`] lane by lane with [`f32::mul_add`]: the rare vectors with a lane that
+/// [`mul_add_in_f64`] cannot round.
+#[cold]
+#[inline(never)]
+fn mul_add_fused(a: V, b: V, c: V) -> V {
+    let simd = Simd128::new();
+    let (a, b, c) = (simd.to_array(a), simd.to_array(b), simd.to_array(c));
+    let lanes: [f32; 8] = core::array::from_fn(|i| a[i].mul_add(b[i], c[i]));
+    simd.load(&lanes)
 }
 
 #[allow(
@@ -105,9 +150,12 @@ impl Simd for Simd128 {
     }
     #[inline(always)]
     fn mul_add(self, a: V, b: V, c: V) -> V {
-        let (a, b, c) = (self.to_array(a), self.to_array(b), self.to_array(c));
-        let lanes: [f32; 8] = core::array::from_fn(|i| a[i].mul_add(b[i], c[i]));
-        self.load(&lanes)
+        let (low, low_risky) = mul_add_in_f64(a.0, b.0, c.0);
+        let (high, high_risky) = mul_add_in_f64(a.1, b.1, c.1);
+        if v128_any_true(v128_or(low_risky, high_risky)) {
+            return mul_add_fused(a, b, c);
+        }
+        V(low, high)
     }
     #[inline(always)]
     fn floor(self, a: V) -> V {
