@@ -3,10 +3,12 @@
 //! Shared codec-trait adapters and tile-batch entry points.
 
 use super::{J2kCodec, J2kDecoder, J2kRowDecodeOptions, J2kView};
-use crate::codec::{context::J2kContext, decode::J2kDecodeWarning, scratch::J2kScratchPool, J2kError};
 use crate::base::{
     DecodeRowsError, Downscale, ImageCodec, ImageDecode, ImageDecodeRows, Info, PixelFormat, Rect,
     RowSink, TileBatchDecode, TileRegionScaledDecodeJob,
+};
+use crate::codec::{
+    J2kError, context::J2kContext, decode::J2kDecodeWarning, scratch::J2kScratchPool,
 };
 
 #[doc(hidden)]
@@ -178,4 +180,3 @@ impl TileBatchDecode for J2kCodec {
         decoder.decode_region_scaled_into(pool, out, stride, fmt, roi, scale)
     }
 }
-

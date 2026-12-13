@@ -80,7 +80,7 @@ std::thread_local! {
 }
 
 /// For the fuzz targets: every instruction set this processor runs, by name.
-#[cfg(any(test, feature = "fuzzing"))]
+#[cfg(feature = "fuzzing")]
 pub(crate) fn available() -> Vec<&'static str> {
     let best = Isa::best();
     let mut names = vec!["scalar"];
@@ -92,7 +92,7 @@ pub(crate) fn available() -> Vec<&'static str> {
 
 /// For the fuzz targets: runs `run` with the instruction set `name` on this thread (the scalar
 /// code for a name the processor does not run).
-#[cfg(any(test, feature = "fuzzing"))]
+#[cfg(feature = "fuzzing")]
 pub(crate) fn with<T>(name: &str, run: impl FnOnce() -> T) -> T {
     let best = Isa::best();
     OVERRIDE.set(Some(if best.name() == name {
