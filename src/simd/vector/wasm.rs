@@ -4,7 +4,7 @@
 
 use core::arch::wasm32::*;
 
-use crate::native::math::Simd;
+use crate::native::math::{DequantParams, HtQuadPair, HtQuadPairF32, Simd, ht_window16};
 
 #[derive(Clone, Copy)]
 pub(crate) struct Simd128(());
@@ -217,6 +217,52 @@ impl Simd for Simd128 {
             _ => V(ext::<3>(a.1, b.0), ext::<3>(b.0, b.1)),
         }
     }
+    const HT_QUAD_PAIR: bool = true;
+
+    #[inline(always)]
+    fn dequantize_eight(self, words: [u32; 8], params: DequantParams) -> [f32; 8] {
+        let [low, high]: [v128; 2] = bytemuck::cast(words);
+        bytemuck::cast([dequantize4(low, params), dequantize4(high, params)])
+    }
+
+    /// The two quads one after the other on four-lane vectors (see
+    /// [`crate::native::math::ht_quad_pair_reference`]).
+    #[inline(always)]
+    fn ht_quad_pair(
+        self,
+        data: &[u8],
+        position: &mut usize,
+        inf: [u32; 2],
+        uq: [u32; 2],
+        p_shift: u32,
+    ) -> HtQuadPair {
+        let ([samples0, samples1], [v_n0, v_n1]) = ht_quads(data, position, inf, uq, p_shift);
+        HtQuadPair {
+            top: bytemuck::cast(i32x4_shuffle::<0, 2, 4, 6>(samples0, samples1)),
+            bottom: bytemuck::cast(i32x4_shuffle::<1, 3, 5, 7>(samples0, samples1)),
+            v_n: bytemuck::cast(i32x4_shuffle::<1, 3, 5, 7>(v_n0, v_n1)),
+        }
+    }
+
+    /// As `ht_quad_pair`, dequantized in the vectors before the rows are stored.
+    #[inline(always)]
+    fn ht_quad_pair_f32(
+        self,
+        data: &[u8],
+        position: &mut usize,
+        inf: [u32; 2],
+        uq: [u32; 2],
+        p_shift: u32,
+        params: DequantParams,
+    ) -> HtQuadPairF32 {
+        let ([samples0, samples1], [v_n0, v_n1]) = ht_quads(data, position, inf, uq, p_shift);
+        let (samples0, samples1) = (dequantize4(samples0, params), dequantize4(samples1, params));
+        HtQuadPairF32 {
+            top: bytemuck::cast(i32x4_shuffle::<0, 2, 4, 6>(samples0, samples1)),
+            bottom: bytemuck::cast(i32x4_shuffle::<1, 3, 5, 7>(samples0, samples1)),
+            v_n: bytemuck::cast(i32x4_shuffle::<1, 3, 5, 7>(v_n0, v_n1)),
+        }
+    }
     #[inline(always)]
     fn store_rgb8(self, rgb: [V; 3], out: &mut [u8; 24]) {
         store_bytes(rgb.map(|it| each(it, quantize_u8)), out);
@@ -269,4 +315,100 @@ fn store_bytes(rgb: [V; 3], out: &mut [u8; 24]) {
     // SAFETY: as above.
     unsafe { v128_store(bytes.as_mut_ptr().cast(), second) };
     out[16..].copy_from_slice(&bytes[..8]);
+}
+
+/// [`crate::native::math::dequantize_word`] of four words.
+#[inline(always)]
+fn dequantize4(word: v128, params: DequantParams) -> v128 {
+    let magnitude = v128_and(word, u32x4_splat(0x7FFF_FFFF));
+    let samples = if params.irreversible_midpoint {
+        let scaled = f32x4_mul(f32x4_convert_i32x4(magnitude), f32x4_splat(params.scale));
+        v128_or(scaled, v128_and(word, u32x4_splat(0x8000_0000)))
+    } else {
+        let shifted = u32x4_shr(magnitude, params.shift);
+        let sign = i32x4_shr(word, 31);
+        f32x4_convert_i32x4(i32x4_sub(v128_xor(shifted, sign), sign))
+    };
+    f32x4_mul(samples, f32x4_splat(params.step))
+}
+
+/// Lanes `1 << (first + lane)` of `inf` as all-ones or zero.
+#[inline(always)]
+fn inf_bits<const FIRST: u32>(inf: v128) -> v128 {
+    let bits = u32x4(
+        1 << FIRST,
+        1 << (FIRST + 1),
+        1 << (FIRST + 2),
+        1 << (FIRST + 3),
+    );
+    i32x4_ne(v128_and(inf, bits), i32x4_splat(0))
+}
+
+/// `value >> shift` of each lane, `shift` below 8: three conditional shifts.
+#[inline(always)]
+fn shr_below_8(value: v128, shift: v128) -> v128 {
+    let step = |value: v128, by: u32| {
+        let taken = i32x4_ne(v128_and(shift, u32x4_splat(by)), i32x4_splat(0));
+        v128_bitselect(u32x4_shr(value, by), value, taken)
+    };
+    step(step(step(value, 1), 2), 4)
+}
+
+/// The samples (sign in bit 31) and `v_n` of the two quads of
+/// [`crate::native::math::ht_quad_pair_reference`], one quad per vector, in sample order.
+/// `uq` at most 25 keeps every sample inside the quad's 16-byte window (7 + 3 * 25 + 32 bits)
+/// and its powers of two exact in `f32`.
+#[inline(always)]
+fn ht_quads(
+    data: &[u8],
+    position: &mut usize,
+    inf: [u32; 2],
+    uq: [u32; 2],
+    p_shift: u32,
+) -> ([v128; 2], [v128; 2]) {
+    let zero = i32x4_splat(0);
+    let one = i32x4_splat(1);
+    let mut samples = [zero; 2];
+    let mut v_ns = [zero; 2];
+    for quad in 0..2 {
+        let inf_v = u32x4_splat(inf[quad]);
+        let significant = inf_bits::<4>(inf_v);
+        // all ones (minus one) where the exponent bound is one lower
+        let emb_k = inf_bits::<12>(inf_v);
+        let emb_1 = inf_bits::<8>(inf_v);
+        let m_n = v128_and(i32x4_add(u32x4_splat(uq[quad]), emb_k), significant);
+        // The exclusive prefix sum of the bit counts: each sample's offset.
+        let pairs = i32x4_add(m_n, i32x4_shuffle::<4, 0, 1, 2>(m_n, zero));
+        let inclusive = i32x4_add(pairs, i32x4_shuffle::<4, 5, 0, 1>(pairs, zero));
+        let offsets = i32x4_shuffle::<4, 0, 1, 2>(inclusive, zero);
+        let bits = u32x4_extract_lane::<3>(inclusive) as usize;
+
+        let start = *position;
+        let window: v128 = bytemuck::cast(*ht_window16(data, start));
+        #[allow(clippy::cast_possible_truncation, reason = "a bit offset below 8")]
+        let positions = i32x4_add(offsets, u32x4_splat((start & 7) as u32));
+        // The four bytes of each sample from its first byte, then its bit offset in that byte.
+        let indices = i32x4_add(
+            i32x4_mul(u32x4_shr(positions, 3), u32x4_splat(0x0101_0101)),
+            u32x4_splat(0x0302_0100),
+        );
+        let ms_val = shr_below_8(
+            i8x16_swizzle(window, indices),
+            v128_and(positions, i32x4_splat(7)),
+        );
+        *position = start.wrapping_add(bits);
+
+        // 2^m_n from the exponent of an f32, exact for m_n below 31.
+        let power = i32x4_trunc_sat_f32x4(i32x4_shl(i32x4_add(m_n, i32x4_splat(127)), 23));
+        let mask = i32x4_sub(power, one);
+        let e1 = v128_and(emb_1, power);
+        let v_n = v128_and(
+            v128_or(v128_or(v128_and(ms_val, mask), e1), one),
+            significant,
+        );
+        let magnitude = i32x4_shl(i32x4_add(v_n, i32x4_splat(2)), p_shift);
+        samples[quad] = v128_and(v128_or(i32x4_shl(ms_val, 31), magnitude), significant);
+        v_ns[quad] = v_n;
+    }
+    (samples, v_ns)
 }
