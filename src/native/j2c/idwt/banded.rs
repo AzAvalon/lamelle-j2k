@@ -1275,7 +1275,7 @@ fn synthesize_53_tail<S: Simd>(
         high,
         low_reads,
         #[inline(always)]
-        |s, a, b| s - (a + b).mul_add(quarter, half).floor(),
+        |s, a, b| s - quarter_plus_half(a + b, quarter, half).floor(),
         reversible_53_predict,
     );
     lift_high_to_row::<S, false>(
@@ -1353,9 +1353,25 @@ fn update_53<S: Simd>(
     low: f32x8<S>,
     [quarter, half]: [f32x8<S>; 2],
 ) -> f32x8<S> {
-    low - (previous.slide::<7>(high) + high)
-        .mul_add(quarter, half)
-        .floor()
+    low - quarter_plus_half(previous.slide::<7>(high) + high, quarter, half).floor()
+}
+
+/// `sum * 0.25 + 0.5` of the 5/3 update step, rounded once as [`f32x8::mul_add`] rounds it:
+/// the product by a power of two is exact (but under the normal range, where the error is far
+/// below half an ulp of the 0.5 it is added to), so the multiply and the add give the same
+/// value. WebAssembly has no fused multiply-add, so it takes them; the others keep their one
+/// instruction.
+#[allow(
+    clippy::inline_always,
+    reason = "the lifting kernels are specialized inside each SIMD dispatch target"
+)]
+#[inline(always)]
+fn quarter_plus_half<S: Simd>(sum: f32x8<S>, quarter: f32x8<S>, half: f32x8<S>) -> f32x8<S> {
+    if cfg!(target_arch = "wasm32") {
+        sum * quarter + half
+    } else {
+        sum.mul_add(quarter, half)
+    }
 }
 
 /// Equation (F-6) on a block of high samples from the lifted low block with
