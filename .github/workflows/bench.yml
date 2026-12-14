@@ -30,7 +30,9 @@ name: Benchmark
 #
 # Corpora: the prefix codecs/j2k/ of lamelle's slide bucket (R2): variables R2_BUCKET_LAMELLE and
 # R2_ENDPOINT_LAMELLE, secrets R2_ACCESS_KEY_ID_LAMELLE and R2_SECRET_ACCESS_KEY_LAMELLE. A fork's pull request gets no
-# secrets: the label does not run it.
+# secrets: the label does not run it. The corpora are cached (actions/cache, key: the hash of
+# bench/corpus-j2k.tsv, opt-cache-hash-files): a hit leaves `make pull-corpus` one listing of the
+# bucket and no download; a change of the list downloads the corpora again once.
 
 on:
   push:
@@ -71,7 +73,7 @@ jobs:
           - { runner: ubuntu-26.04, family: x86-64, target: bench, out: target/bench }
           - { runner: ubuntu-26.04, family: wasm, target: bench-wasm, out: target/bench-wasm }
     name: bench ${{ matrix.family }}
-    uses: AzAvalon/workflows/.github/workflows/_tests_app.yml@bbfcbaf84ef58b75527d98616f71e59183017ab2 # 0.5.0
+    uses: AzAvalon/workflows/.github/workflows/_tests_app.yml@9a2c87a7662f80f46d9be42f8aae647e010e45ea # 0.6.0
     permissions:
       contents: read
     with:
@@ -91,6 +93,11 @@ jobs:
         # 3 rounds of 3: 9 rounds of 5 take about 70 minutes on GitHub's runners
         BENCH_ROUNDS=3
         BENCH_REPS=3
+      # the corpora restored from the cache, `make pull-corpus` only lists the bucket and fetches
+      # what is missing
+      opt-cache-path: .corpus
+      opt-cache-key: corpus-j2k
+      opt-cache-hash-files: bench/corpus-j2k.tsv
       setup-cmd: make pull-corpus
       test-cmd: |
         lscpu >> "$GITHUB_STEP_SUMMARY"
@@ -129,7 +136,7 @@ jobs:
           - { runner: ubuntu-26.04, family: x86-64, target: bench-self }
           - { runner: ubuntu-26.04, family: wasm, target: bench-self-wasm }
     name: self ${{ matrix.family }}
-    uses: AzAvalon/workflows/.github/workflows/_tests_app.yml@bbfcbaf84ef58b75527d98616f71e59183017ab2 # 0.5.0
+    uses: AzAvalon/workflows/.github/workflows/_tests_app.yml@9a2c87a7662f80f46d9be42f8aae647e010e45ea # 0.6.0
     permissions:
       contents: read
     with:
@@ -150,6 +157,11 @@ jobs:
         AWS_RESPONSE_CHECKSUM_VALIDATION=when_required
         BASE=${{ github.event_name == 'pull_request' && 'HEAD^1' || inputs.base }}
         BENCH_SELF_REPS=${{ inputs.reps || '3' }}
+      # the corpora restored from the cache, `make pull-corpus` only lists the bucket and fetches
+      # what is missing
+      opt-cache-path: .corpus
+      opt-cache-key: corpus-j2k
+      opt-cache-hash-files: bench/corpus-j2k.tsv
       setup-cmd: make pull-corpus
       test-cmd: |
         lscpu >> "$GITHUB_STEP_SUMMARY"

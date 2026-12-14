@@ -138,7 +138,7 @@ coverage:
 # the bucket of the corpora (CI: the variable R2_BUCKET)
 R2_BUCKET ?=
 CORPUS_BUCKET ?= s3://$(R2_BUCKET)/codecs/j2k
-CORPUS_DIR ?= $(CURDIR)/target/corpus
+CORPUS_DIR ?= $(CURDIR)/.corpus
 BENCH_OUT ?= $(CURDIR)/target/bench
 BENCH_WASM_OUT ?= $(CURDIR)/target/bench-wasm
 BENCH_ROUNDS ?= 9
