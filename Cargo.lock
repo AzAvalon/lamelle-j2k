@@ -141,7 +141,7 @@ dependencies = [
 
 [[package]]
 name = "lamelle-j2k-bench"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "j2k",
  "lamelle-j2k",

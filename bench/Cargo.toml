@@ -1,6 +1,6 @@
 [package]
 name = "lamelle-j2k-bench"
-version = "0.0.0"
+version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -16,7 +16,7 @@ workspace = true
 # through openjpeg-sys), lamelle's decoder today. OpenJPEG is not built for WebAssembly, where the bench
 # binary only answers the native harness (`external`).
 [dependencies]
-lamelle-j2k = { path = ".." }
+lamelle-j2k = { path = ".." , version = "0.1.0" }
 j2k = { version = "0.15" }
 petunia-jpeg2000 = { version = "0.1.2" }
 
