@@ -71,6 +71,20 @@ impl<'c, 'd> Scan<'c, 'd> {
         }
     }
 
+    /// The live column after `flag_index`, or `end`. The next word is tried
+    /// first: in dense blocks it is nearly always live, and its load is
+    /// cheaper than a bitmap lookup.
+    #[allow(clippy::inline_always, reason = "Tier-1 column-scan hot path")]
+    #[inline(always)]
+    fn next_column(&self, flag_index: usize, end: usize) -> usize {
+        let next = flag_index + 1;
+        if next >= end || self.flags[next] != 0 {
+            next
+        } else {
+            next_live(self.live, next, end)
+        }
+    }
+
     /// How many column words from `from` on, at most `limit`, are zero; the word at `from`
     /// is.
     #[allow(clippy::inline_always, reason = "Tier-1 column-scan hot path")]
@@ -199,7 +213,7 @@ pub(super) fn significance_propagation_pass_flags(
             let mut own = scan.flags[flag_index];
             let mut candidates = propagation_rows(own) & rows;
             if candidates == 0 {
-                flag_index = next_live(scan.live, flag_index + 1, end);
+                flag_index = scan.next_column(flag_index, end);
                 continue;
             }
             while candidates != 0 {
@@ -213,7 +227,7 @@ pub(super) fn significance_propagation_pass_flags(
                 }
             }
             scan.flags[flag_index] = own;
-            flag_index = next_live(scan.live, flag_index + 1, end);
+            flag_index = scan.next_column(flag_index, end);
         }
     }
     scan.finish(decoder);
@@ -232,12 +246,6 @@ pub(super) fn magnitude_refinement_pass_flags(
     decoder: &mut ArithmeticDecoder<'_>,
 ) {
     let mut scan = Scan::new(ctx, decoder);
-    // The pass's only contexts (labels 14, 15 and 16), held in locals so
-    // that consecutive decisions in one context do not chain through a store
-    // and a load of the context array.
-    let mut first_alone = scan.contexts[14];
-    let mut first_with_neighbors = scan.contexts[15];
-    let mut refined_again = scan.contexts[16];
     for stripe in 0..scan.height.div_ceil(4) {
         let (flag_row, top_row, rows) = scan.stripe_start(stripe);
         let end = flag_row + scan.width;
@@ -245,7 +253,7 @@ pub(super) fn magnitude_refinement_pass_flags(
         while flag_index < end {
             let x = flag_index - flag_row;
             let mut own = scan.flags[flag_index];
-            flag_index = next_live(scan.live, flag_index + 1, end);
+            flag_index = scan.next_column(flag_index, end);
             // Significant before this bitplane's significance pass.
             let mut candidates =
                 (own >> SIGMA_THIS.trailing_zeros()) & !(own >> PI_THIS.trailing_zeros()) & rows;
@@ -255,15 +263,14 @@ pub(super) fn magnitude_refinement_pass_flags(
             while candidates != 0 {
                 let shift = candidates.trailing_zeros();
                 let window = own >> shift;
-                let refined = window & MU_THIS != 0;
-                let context = if refined {
-                    &mut refined_again
+                let label = if window & MU_THIS != 0 {
+                    16
                 } else if window & SIGMA_NEIGHBOURS != 0 {
-                    &mut first_with_neighbors
+                    15
                 } else {
-                    &mut first_alone
+                    14
                 };
-                let bit = scan.decoder.read_bit(context);
+                let bit = scan.read(label);
                 scan.coefficients[top_row + x + (shift / 3) as usize * scan.stride]
                     .push_bit_at(bit, scan.bit_position);
                 own |= MU_THIS << shift;
@@ -272,9 +279,6 @@ pub(super) fn magnitude_refinement_pass_flags(
             scan.flags[flag_row + x] = own;
         }
     }
-    scan.contexts[14] = first_alone;
-    scan.contexts[15] = first_with_neighbors;
-    scan.contexts[16] = refined_again;
     scan.finish(decoder);
 }
 
