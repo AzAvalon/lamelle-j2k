@@ -95,6 +95,9 @@ pub(crate) struct BitPlaneDecodeContext {
     /// per-coefficient state, neighbor, and scan-mask arrays when
     /// `packed_columns` is set. One padding column and stripe on each side.
     pub(super) flags: Vec<u32>,
+    /// One bit a word of `flags`, set once the word is non-zero (see
+    /// `flags::mark_live`).
+    pub(super) live: Vec<u64>,
     /// Whether this block decodes through the packed-column passes: normal
     /// neighbor contexts and arithmetic coding throughout.
     pub(super) packed_columns: bool,
@@ -139,6 +142,7 @@ impl BitPlaneDecodeContext {
             significant_scan_masks: Vec::new(),
             zero_coding_scan_masks: Vec::new(),
             flags: Vec::new(),
+            live: Vec::new(),
             packed_columns: false,
             coefficients: Vec::new(),
             neighbor_significances: Vec::new(),
@@ -181,6 +185,7 @@ impl BitPlaneDecodeContext {
         include_capacity::<u8>(&mut bytes, self.significant_scan_masks.capacity())?;
         include_capacity::<u8>(&mut bytes, self.zero_coding_scan_masks.capacity())?;
         include_capacity::<u32>(&mut bytes, self.flags.capacity())?;
+        include_capacity::<u64>(&mut bytes, self.live.capacity())?;
         Ok(bytes)
     }
 

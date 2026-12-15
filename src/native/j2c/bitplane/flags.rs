@@ -120,6 +120,7 @@ pub(in crate::native::j2c) fn sign_coding_label(
 #[inline(always)]
 pub(in crate::native::j2c) fn set_significant(
     flags: &mut [u32],
+    live: &mut [u64],
     own: &mut u32,
     index: usize,
     stride: usize,
@@ -127,19 +128,51 @@ pub(in crate::native::j2c) fn set_significant(
     sign: u32,
 ) {
     *own |= (SIGMA_THIS | sign << 19) << shift;
+    mark_live(live, index);
     flags[index - 1] |= (1 << 5) << shift;
     flags[index + 1] |= (1 << 3) << shift;
     if shift == 0 {
         // Row 4 of the stripe above: significance bits 15-17, sign bit 31.
         let north = index - stride;
+        mark_live(live, north);
         flags[north - 1] |= 1 << 17;
         flags[north] |= 1 << 16 | sign << 31;
         flags[north + 1] |= 1 << 15;
     } else if shift == 9 {
         // Row -1 of the stripe below: significance bits 0-2, sign bit 18.
         let south = index + stride;
+        mark_live(live, south);
         flags[south - 1] |= 1 << 2;
         flags[south] |= 1 << 1 | sign << 18;
         flags[south + 1] |= 1;
     }
+}
+
+/// Marks the column words `index - 1..=index + 1` live: one bit a flag word, set once the word
+/// is non-zero (a word only gains bits within a code block), so the passes go from one live
+/// word to the next instead of loading every word. `live` holds a bit for every flag word and
+/// a spare `u64`.
+#[allow(clippy::inline_always, reason = "Tier-1 coefficient-loop hot path")]
+#[inline(always)]
+pub(in crate::native::j2c) fn mark_live(live: &mut [u64], index: usize) {
+    let first = index - 1;
+    let (word, bit) = (first / 64, first % 64);
+    live[word] |= 7 << bit;
+    // The words past bit 63 go to the next `u64`: none below bit 62.
+    live[word + 1] |= 3 >> (63 - bit);
+}
+
+/// The first live column word in `from..end`, or `end`.
+#[allow(clippy::inline_always, reason = "Tier-1 column-scan hot path")]
+#[inline(always)]
+pub(in crate::native::j2c) fn next_live(live: &[u64], from: usize, end: usize) -> usize {
+    let mut at = from;
+    while at < end {
+        let rest = live[at / 64] >> (at % 64);
+        if rest != 0 {
+            return (at + rest.trailing_zeros() as usize).min(end);
+        }
+        at = (at | 63) + 1;
+    }
+    end
 }

@@ -10,8 +10,8 @@
 use super::super::arithmetic_decoder::{ArithmeticDecoder, ArithmeticDecoderContext};
 use super::bypass::RawBits;
 use super::flags::{
-    MU_THIS, PI_ALL, PI_THIS, SIGMA_NEIGHBOURS, SIGMA_THIS, set_significant, sign_coding_label,
-    zero_coding_label, zero_coding_table,
+    MU_THIS, PI_ALL, PI_THIS, SIGMA_NEIGHBOURS, SIGMA_THIS, next_live, set_significant,
+    sign_coding_label, zero_coding_label, zero_coding_table,
 };
 use super::state::{BitPlaneDecodeContext, Coefficient};
 
@@ -45,6 +45,7 @@ struct Scan<'c, 'd> {
     decoder: ArithmeticDecoder<'d>,
     contexts: &'c mut [ArithmeticDecoderContext; 256],
     flags: &'c mut [u32],
+    live: &'c mut [u64],
     coefficients: &'c mut [Coefficient],
     zero_coding: &'static [u8; 512],
     width: usize,
@@ -65,8 +66,27 @@ impl<'c, 'd> Scan<'c, 'd> {
             bit_position: ctx.current_bit_position,
             contexts: &mut ctx.contexts,
             flags: &mut ctx.flags,
+            live: &mut ctx.live,
             coefficients: &mut ctx.coefficients,
         }
+    }
+
+    /// How many column words from `from` on, at most `limit`, are zero; the word at `from`
+    /// is.
+    #[allow(clippy::inline_always, reason = "Tier-1 column-scan hot path")]
+    #[inline(always)]
+    fn zero_columns(&self, from: usize, limit: usize) -> usize {
+        let mut count = 0;
+        while count < limit {
+            let at = from + count;
+            let rest = self.live[at / 64] >> (at % 64);
+            if rest != 0 {
+                count += rest.trailing_zeros() as usize;
+                break;
+            }
+            count += 64 - at % 64;
+        }
+        count.min(limit)
     }
 
     fn finish(self, decoder: &mut ArithmeticDecoder<'d>) {
@@ -107,7 +127,15 @@ impl<'c, 'd> Scan<'c, 'd> {
         );
         let sign = self.read(label) ^ u32::from(xor);
         self.coefficients[index].set_sign(u8::from(sign != 0));
-        set_significant(self.flags, own, flag_index, self.stride, shift, sign);
+        set_significant(
+            self.flags,
+            self.live,
+            own,
+            flag_index,
+            self.stride,
+            shift,
+            sign,
+        );
     }
 
     /// Zero-code the insignificant coefficient in the row at window shift
@@ -133,7 +161,15 @@ impl<'c, 'd> Scan<'c, 'd> {
             let sign = self.decoder.read_bit(&mut sign_context) ^ u32::from(xor);
             self.contexts[usize::from(label)] = sign_context;
             self.coefficients[index].set_sign(u8::from(sign != 0));
-            set_significant(self.flags, own, flag_index, self.stride, shift, sign);
+            set_significant(
+                self.flags,
+                self.live,
+                own,
+                flag_index,
+                self.stride,
+                shift,
+                sign,
+            );
         }
         significant
     }
@@ -154,11 +190,16 @@ pub(super) fn significance_propagation_pass_flags(
     let mut scan = Scan::new(ctx, decoder);
     for stripe in 0..scan.height.div_ceil(4) {
         let (flag_row, top_row, rows) = scan.stripe_start(stripe);
-        for x in 0..scan.width {
-            let flag_index = flag_row + x;
+        let end = flag_row + scan.width;
+        // A zero word has no candidate; a column turning significant makes
+        // its east neighbor live before the next lookup.
+        let mut flag_index = next_live(scan.live, flag_row, end);
+        while flag_index < end {
+            let x = flag_index - flag_row;
             let mut own = scan.flags[flag_index];
             let mut candidates = propagation_rows(own) & rows;
             if candidates == 0 {
+                flag_index = next_live(scan.live, flag_index + 1, end);
                 continue;
             }
             while candidates != 0 {
@@ -172,6 +213,7 @@ pub(super) fn significance_propagation_pass_flags(
                 }
             }
             scan.flags[flag_index] = own;
+            flag_index = next_live(scan.live, flag_index + 1, end);
         }
     }
     scan.finish(decoder);
@@ -192,9 +234,12 @@ pub(super) fn magnitude_refinement_pass_flags(
     let mut scan = Scan::new(ctx, decoder);
     for stripe in 0..scan.height.div_ceil(4) {
         let (flag_row, top_row, rows) = scan.stripe_start(stripe);
-        for x in 0..scan.width {
-            let flag_index = flag_row + x;
+        let end = flag_row + scan.width;
+        let mut flag_index = next_live(scan.live, flag_row, end);
+        while flag_index < end {
+            let x = flag_index - flag_row;
             let mut own = scan.flags[flag_index];
+            flag_index = next_live(scan.live, flag_index + 1, end);
             // Significant before this bitplane's significance pass.
             let mut candidates =
                 (own >> SIGMA_THIS.trailing_zeros()) & !(own >> PI_THIS.trailing_zeros()) & rows;
@@ -217,7 +262,7 @@ pub(super) fn magnitude_refinement_pass_flags(
                 own |= MU_THIS << shift;
                 candidates &= candidates - 1;
             }
-            scan.flags[flag_index] = own;
+            scan.flags[flag_row + x] = own;
         }
     }
     scan.finish(decoder);
@@ -261,13 +306,11 @@ pub(super) fn cleanup_pass_flags(
                     0
                 };
                 if run != 0 {
-                    let limit = run.min(u32::try_from(scan.width - x).unwrap_or(u32::MAX));
-                    let mut columns = 1;
-                    while columns < limit && scan.flags[flag_index + columns as usize] == 0 {
-                        columns += 1;
-                    }
-                    scan.decoder.skip_mps_run(run_length, columns);
-                    x += columns as usize;
+                    let limit = (run as usize).min(scan.width - x);
+                    let columns = scan.zero_columns(flag_index, limit);
+                    #[allow(clippy::cast_possible_truncation, reason = "at most `run`, a u32")]
+                    scan.decoder.skip_mps_run(run_length, columns as u32);
+                    x += columns;
                     continue;
                 }
                 x += 1;
@@ -303,6 +346,7 @@ pub(super) fn cleanup_pass_flags(
 struct RawScan<'c, 'r, 'd> {
     bits: &'r mut RawBits<'d>,
     flags: &'c mut [u32],
+    live: &'c mut [u64],
     coefficients: &'c mut [Coefficient],
     width: usize,
     height: usize,
@@ -319,6 +363,7 @@ impl<'c, 'r, 'd> RawScan<'c, 'r, 'd> {
             stride: ctx.padded_width as usize,
             bit_position: ctx.current_bit_position,
             flags: &mut ctx.flags,
+            live: &mut ctx.live,
             coefficients: &mut ctx.coefficients,
         }
     }
@@ -345,7 +390,15 @@ impl<'c, 'r, 'd> RawScan<'c, 'r, 'd> {
         self.coefficients[index].push_bit_at(1, self.bit_position);
         let sign = self.bits.read()?;
         self.coefficients[index].set_sign(u8::from(sign != 0));
-        set_significant(self.flags, own, flag_index, self.stride, shift, sign);
+        set_significant(
+            self.flags,
+            self.live,
+            own,
+            flag_index,
+            self.stride,
+            shift,
+            sign,
+        );
         Some(())
     }
 
