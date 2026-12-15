@@ -347,6 +347,7 @@ fn ycbcr_store_gives_the_scalar_bytes_everywhere() {
     }
 }
 
+#[cfg(not(all(target_arch = "wasm32", feature = "wasm-unfused")))]
 /// `mul_add` on pseudo-random bit patterns (subnormals, infinities and NaN among them) and
 /// on products near the bottom of the normal range, against [`f32::mul_add`].
 fn check_mul_add_bits<S: Simd>(simd: S) {
@@ -395,6 +396,7 @@ fn check_mul_add_bits<S: Simd>(simd: S) {
 }
 
 #[test]
+#[cfg(not(all(target_arch = "wasm32", feature = "wasm-unfused")))]
 fn mul_add_is_fused() {
     match super::Isa::current() {
         super::Isa::Scalar => check_mul_add_bits(ScalarSimd),

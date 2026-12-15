@@ -1,7 +1,7 @@
 //! WebAssembly `simd128`: two 128-bit vectors of four lanes, when the module is built with it.
 //! It has no fused multiply-add: [`Simd::mul_add`] computes in `f64`, which gives the fused result
 //! but in rare lanes, which run lane by lane; with the feature `wasm-unfused` it rounds the
-//! product and the sum (or uses relaxed-simd's multiply-add), which does not give j2k's samples.
+//! product and the sum, which does not give j2k's samples.
 
 use core::arch::wasm32::*;
 
@@ -155,14 +155,9 @@ impl Simd for Simd128 {
     #[inline(always)]
     #[cfg(feature = "wasm-unfused")]
     fn mul_add(self, a: V, b: V, c: V) -> V {
-        // Not j2k's samples (see the feature): fused where relaxed-simd may
-        // fuse, otherwise a product and a sum, each rounded.
-        #[cfg(target_feature = "relaxed-simd")]
-        return V(
-            f32x4_relaxed_madd(a.0, b.0, c.0),
-            f32x4_relaxed_madd(a.1, b.1, c.1),
-        );
-        #[cfg(not(target_feature = "relaxed-simd"))]
+        // Not j2k's samples (see the feature): a product and a sum, each
+        // rounded, as the scalar code does. Not relaxed-simd's multiply-add,
+        // which fuses on some hosts and not on others.
         both(both(a, b, |a, b| f32x4_mul(a, b)), c, |p, c| {
             f32x4_add(p, c)
         })
