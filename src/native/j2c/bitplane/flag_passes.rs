@@ -232,6 +232,12 @@ pub(super) fn magnitude_refinement_pass_flags(
     decoder: &mut ArithmeticDecoder<'_>,
 ) {
     let mut scan = Scan::new(ctx, decoder);
+    // The pass's only contexts (labels 14, 15 and 16), held in locals so
+    // that consecutive decisions in one context do not chain through a store
+    // and a load of the context array.
+    let mut first_alone = scan.contexts[14];
+    let mut first_with_neighbors = scan.contexts[15];
+    let mut refined_again = scan.contexts[16];
     for stripe in 0..scan.height.div_ceil(4) {
         let (flag_row, top_row, rows) = scan.stripe_start(stripe);
         let end = flag_row + scan.width;
@@ -249,14 +255,15 @@ pub(super) fn magnitude_refinement_pass_flags(
             while candidates != 0 {
                 let shift = candidates.trailing_zeros();
                 let window = own >> shift;
-                let label = if window & MU_THIS != 0 {
-                    16
+                let refined = window & MU_THIS != 0;
+                let context = if refined {
+                    &mut refined_again
                 } else if window & SIGMA_NEIGHBOURS != 0 {
-                    15
+                    &mut first_with_neighbors
                 } else {
-                    14
+                    &mut first_alone
                 };
-                let bit = scan.read(label);
+                let bit = scan.decoder.read_bit(context);
                 scan.coefficients[top_row + x + (shift / 3) as usize * scan.stride]
                     .push_bit_at(bit, scan.bit_position);
                 own |= MU_THIS << shift;
@@ -265,6 +272,9 @@ pub(super) fn magnitude_refinement_pass_flags(
             scan.flags[flag_row + x] = own;
         }
     }
+    scan.contexts[14] = first_alone;
+    scan.contexts[15] = first_with_neighbors;
+    scan.contexts[16] = refined_again;
     scan.finish(decoder);
 }
 
