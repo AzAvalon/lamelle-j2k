@@ -32,6 +32,12 @@ workspace = true
 # Vector kernels (SSE2, AVX2, NEON, WebAssembly SIMD), the only code with `unsafe`. On by default:
 # it changes no output, only the speed. Without it, the crate has no unsafe code at all.
 simd = []
+# WebAssembly only: multiply-adds are rounded twice (a product, then a sum), or fused by
+# relaxed-simd's `f32x4.relaxed_madd` where the module is built with it, instead of the exact
+# fused result computed in `f64`. The 9/7 wavelet and colour transforms run several times faster,
+# and their samples may differ from j2k's by a unit in the last place before rounding to the
+# output's integers. Other targets ignore it.
+wasm-unfused = []
 # `lamelle_j2k::fuzzing`: entry points of the fuzz targets, not part of the API.
 fuzzing = []
 default = ["simd"]
