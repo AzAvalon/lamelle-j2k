@@ -85,9 +85,12 @@ pub(in crate::native::j2c) fn zero_coding_label(table: &[u8; 512], flags: u32, s
 
 /// Sign-coding context label and XOR bit (Table D.3) for the row whose window
 /// starts at bit `shift`, from the column word and its left and right neighbors.
+/// The four neighbors' significance and sign bits are gathered into one byte
+/// with a shift and a mask each, which indexes [`SIGN_BY_NEIGHBORS`].
 #[allow(
     clippy::inline_always,
-    reason = "Tier-1 context lookup is a measured coefficient-loop hot path"
+    clippy::cast_possible_truncation,
+    reason = "Tier-1 context lookup is a measured coefficient-loop hot path; the index is a byte"
 )]
 #[inline(always)]
 pub(in crate::native::j2c) fn sign_coding_label(
@@ -96,6 +99,43 @@ pub(in crate::native::j2c) fn sign_coding_label(
     right: u32,
     shift: u32,
 ) -> (u8, u8) {
+    // Byte bits: 1, 3, 5 and 7 the north, west, east and south significance,
+    // as in the window; 0, 2, 4 and 6 the west, east, north and south signs.
+    // The sign of row - 1 is bit 18 for row 0 and 19 + 3 * (row - 1) after.
+    let north_sign = flags >> if shift == 0 { 14 } else { 12 + shift };
+    let index = ((flags >> shift) & 0xAA)
+        | ((left >> (19 + shift)) & 1)
+        | ((right >> (17 + shift)) & 4)
+        | (north_sign & 16)
+        | ((flags >> (16 + shift)) & 64);
+    let entry = SIGN_BY_NEIGHBORS[index as usize];
+    (entry & 0x7F, entry >> 7)
+}
+
+/// The label and XOR bit of [`sign_context_from_words`] for a gathered byte
+/// of [`sign_coding_label`]: the label in bits 0-6, the XOR bit in bit 7.
+static SIGN_BY_NEIGHBORS: [u8; 256] = {
+    let mut table = [0u8; 256];
+    let mut index = 0u32;
+    while index < 256 {
+        // The byte's bits back in the words of row 0.
+        let flags = (index & 0xAA) | ((index >> 4) & 1) << 18 | ((index >> 6) & 1) << 22;
+        let left = (index & 1) << 19;
+        let right = ((index >> 2) & 1) << 19;
+        let (label, xor) = sign_context_from_words(flags, left, right, 0);
+        table[index as usize] = label | xor << 7;
+        index += 1;
+    }
+    table
+};
+
+/// Table D.3 from the column word and its neighbors, the reference of
+/// [`SIGN_BY_NEIGHBORS`].
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "the merged index is a byte"
+)]
+const fn sign_context_from_words(flags: u32, left: u32, right: u32, shift: u32) -> (u8, u8) {
     let window = flags >> shift;
     let significances = (((window >> 1) & 1) << 6)
         | (((window >> 3) & 1) << 4)
@@ -120,6 +160,7 @@ pub(in crate::native::j2c) fn sign_coding_label(
 #[inline(always)]
 pub(in crate::native::j2c) fn set_significant(
     flags: &mut [u32],
+    live: &mut [u64],
     own: &mut u32,
     index: usize,
     stride: usize,
@@ -127,19 +168,81 @@ pub(in crate::native::j2c) fn set_significant(
     sign: u32,
 ) {
     *own |= (SIGMA_THIS | sign << 19) << shift;
+    mark_live(live, index);
     flags[index - 1] |= (1 << 5) << shift;
     flags[index + 1] |= (1 << 3) << shift;
     if shift == 0 {
         // Row 4 of the stripe above: significance bits 15-17, sign bit 31.
         let north = index - stride;
+        mark_live(live, north);
         flags[north - 1] |= 1 << 17;
         flags[north] |= 1 << 16 | sign << 31;
         flags[north + 1] |= 1 << 15;
     } else if shift == 9 {
         // Row -1 of the stripe below: significance bits 0-2, sign bit 18.
         let south = index + stride;
+        mark_live(live, south);
         flags[south - 1] |= 1 << 2;
         flags[south] |= 1 << 1 | sign << 18;
         flags[south + 1] |= 1;
+    }
+}
+
+/// Marks the column words `index - 1..=index + 1` live: one bit a flag word, set once the word
+/// is non-zero (a word only gains bits within a code block), so the passes go from one live
+/// word to the next instead of loading every word. `live` holds a bit for every flag word and
+/// a spare `u64`.
+#[allow(clippy::inline_always, reason = "Tier-1 coefficient-loop hot path")]
+#[inline(always)]
+pub(in crate::native::j2c) fn mark_live(live: &mut [u64], index: usize) {
+    let first = index - 1;
+    let (word, bit) = (first / 64, first % 64);
+    live[word] |= 7 << bit;
+    // The words past bit 63 go to the next `u64`: none below bit 62.
+    live[word + 1] |= 3 >> (63 - bit);
+}
+
+/// The first live column word in `from..end`, or `end`.
+#[allow(clippy::inline_always, reason = "Tier-1 column-scan hot path")]
+#[inline(always)]
+pub(in crate::native::j2c) fn next_live(live: &[u64], from: usize, end: usize) -> usize {
+    let mut at = from;
+    while at < end {
+        let rest = live[at / 64] >> (at % 64);
+        if rest != 0 {
+            return (at + rest.trailing_zeros() as usize).min(end);
+        }
+        at = (at | 63) + 1;
+    }
+    end
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{sign_coding_label, sign_context_from_words};
+
+    /// The gathered byte and its table give Table D.3 as the words do, at
+    /// every row, for words with any bits set.
+    #[test]
+    fn sign_label_by_byte_is_the_reference() {
+        let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            #[allow(clippy::cast_possible_truncation, reason = "low bits of the state")]
+            let word = seed as u32;
+            word
+        };
+        for _ in 0..200_000 {
+            let (flags, left, right) = (next(), next(), next());
+            for shift in [0, 3, 6, 9] {
+                assert_eq!(
+                    sign_coding_label(flags, left, right, shift),
+                    sign_context_from_words(flags, left, right, shift),
+                    "{flags:#x} {left:#x} {right:#x} {shift}"
+                );
+            }
+        }
     }
 }

@@ -539,7 +539,11 @@ pub(crate) fn mul_add(a: f32, b: f32, c: f32) -> f32 {
     // builds use the hardware-backed intrinsic; no-std keeps the libm oracle.
     // WebAssembly has no fused multiply-add: `f32::mul_add` is a library call
     // there, and the product and sum in `f64` give the same value.
-    #[cfg(target_arch = "wasm32")]
+    // With the feature `wasm-unfused`, the product and the sum round each
+    // on their own: not j2k's samples, at a fraction of the cost.
+    #[cfg(all(target_arch = "wasm32", feature = "wasm-unfused"))]
+    return a * b + c;
+    #[cfg(all(target_arch = "wasm32", not(feature = "wasm-unfused")))]
     return mul_add_in_f64(a, b, c);
     #[cfg(not(target_arch = "wasm32"))]
     a.mul_add(b, c)
@@ -550,7 +554,7 @@ pub(crate) fn mul_add(a: f32, b: f32, c: f32) -> f32 {
 /// first landed on a tie of `f32` (a sum with more than 53 significant bits rounded onto a
 /// half-way point) or below the normal range of `f32`, where it has fewer bits; those take the
 /// library call.
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(any(all(target_arch = "wasm32", not(feature = "wasm-unfused")), test))]
 #[allow(
     clippy::inline_always,
     reason = "tiny SIMD and scalar wrappers must disappear inside transform loops"
@@ -572,7 +576,7 @@ pub(crate) fn mul_add_in_f64(a: f32, b: f32, c: f32) -> f32 {
 /// The `f64` bits of [`mul_add_in_f64`] whose rounding to `f32` may differ from one rounding of
 /// the exact value: a tie between two `f32` (the 29 bits below the `f32` significand are
 /// `1000…0`), or a non-zero magnitude under `f32::MIN_POSITIVE`.
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(any(all(target_arch = "wasm32", not(feature = "wasm-unfused")), test))]
 #[allow(
     clippy::inline_always,
     reason = "tiny SIMD and scalar wrappers must disappear inside transform loops"

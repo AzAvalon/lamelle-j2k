@@ -4,7 +4,7 @@
 //! context labels as input, each time yielding a new bit from the original data
 //! as output.
 
-use super::mq::PACKED_DECODER_STATES;
+use super::mq::{NEXT_CONTEXT_WORDS, context_word};
 
 /// Tier-1 passes copy the decoder into a local, decode, and write it back so
 /// the MQ registers stay in machine registers; `Clone` (not `Copy`) keeps
@@ -143,9 +143,9 @@ impl<'a> ArithmeticDecoder<'a> {
     )]
     #[inline(always)]
     pub(crate) fn decode(&mut self, context: &mut ArithmeticDecoderContext) -> u32 {
-        let state = PACKED_DECODER_STATES[context.0 as usize];
-        let qe = state as u32 & 0xffff;
-        let mps = u32::from((state >> 16) & 1 != 0);
+        let word = context.0;
+        let qe = word & 0xffff;
+        let mps = (word >> 16) & 1;
 
         let a = self.a - qe;
 
@@ -175,9 +175,13 @@ impl<'a> ArithmeticDecoder<'a> {
         let pick_nlps = cond ^ is_lps;
         let d = mps ^ pick_nlps;
 
-        // The next MPS state is byte 3 of `state` and the next LPS state byte 4.
-        let next = (state >> (24 + 8 * pick_nlps)) as u8;
-        context.0 = if transition == 0 { context.0 } else { next };
+        // The next context word after an MPS is the low half of the row's
+        // entry, after an LPS the high half; only the context update waits
+        // for this load, not the next decision's A and C.
+        let next = (NEXT_CONTEXT_WORDS[((word >> 16) & 127) as usize] >> (32 * pick_nlps)) as u32;
+        // A mask, not a select: LLVM turns the select into a branch on
+        // `transition`, which the predictor misses on mixed data.
+        context.0 = word ^ ((word ^ next) & transition.wrapping_neg());
 
         // Shift A back to at least 0x8000 in one step when the buffered bits
         // suffice (zero shift in the fast case); otherwise take the byte-in
@@ -205,7 +209,7 @@ impl<'a> ArithmeticDecoder<'a> {
     )]
     #[inline(always)]
     pub(crate) fn mps_run(&self, context: ArithmeticDecoderContext) -> u32 {
-        let qe = PACKED_DECODER_STATES[context.0 as usize] as u32 & 0xffff;
+        let qe = context.0 & 0xffff;
         let floor = ((self.c >> 48) as u32 + 1).max(0x8000);
         self.a.saturating_sub(floor) / qe
     }
@@ -220,7 +224,7 @@ impl<'a> ArithmeticDecoder<'a> {
     #[inline(always)]
     pub(crate) fn skip_mps_run(&mut self, context: ArithmeticDecoderContext, count: u32) {
         debug_assert!(count <= self.mps_run(context));
-        let qe = PACKED_DECODER_STATES[context.0 as usize] as u32 & 0xffff;
+        let qe = context.0 & 0xffff;
         self.a -= count * qe;
     }
 
@@ -254,17 +258,20 @@ impl<'a> ArithmeticDecoder<'a> {
     }
 }
 
-// Previously, we stored the context as 2 u32's, but doing it with a bit-packed
-// u8 seems to be slightly better (though it doesn't make that huge of a
-// difference).
-/// Bits 0-6 = index (0-46).
-/// Bit 7 = mps (0 or 1).
-#[derive(Copy, Clone, Debug, Default)]
-pub(crate) struct ArithmeticDecoderContext(u8);
+/// A context's state as a word: Qe in bits 0-15 and the table row
+/// `index << 1 | mps` in bits 16-23 (see [`context_word`]).
+#[derive(Copy, Clone, Debug)]
+pub(crate) struct ArithmeticDecoderContext(u32);
+
+impl Default for ArithmeticDecoderContext {
+    fn default() -> Self {
+        Self::empty()
+    }
+}
 
 impl ArithmeticDecoderContext {
     pub(crate) const fn empty() -> Self {
-        Self(0)
+        Self(context_word(0, 0))
     }
 
     #[allow(
@@ -273,7 +280,7 @@ impl ArithmeticDecoderContext {
     )]
     #[inline(always)]
     pub(crate) fn mps(self) -> u32 {
-        u32::from(self.0 >> 7)
+        (self.0 >> 16) & 1
     }
 
     #[allow(
@@ -282,7 +289,7 @@ impl ArithmeticDecoderContext {
     )]
     #[inline(always)]
     pub(crate) fn reset(&mut self) {
-        self.0 = 0;
+        *self = Self::empty();
     }
 
     #[allow(
@@ -291,6 +298,6 @@ impl ArithmeticDecoderContext {
     )]
     #[inline(always)]
     pub(crate) fn reset_with_index(&mut self, index: u8) {
-        self.0 = index;
+        self.0 = context_word(usize::from(index), 0);
     }
 }
