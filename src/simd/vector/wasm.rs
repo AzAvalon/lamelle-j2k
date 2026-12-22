@@ -1,6 +1,7 @@
 //! WebAssembly `simd128`: two 128-bit vectors of four lanes, when the module is built with it.
 //! It has no fused multiply-add: [`Simd::mul_add`] computes in `f64`, which gives the fused result
-//! but in rare lanes, which run lane by lane.
+//! but in rare lanes, which run lane by lane; with the feature `wasm-unfused` it rounds the
+//! product and the sum, which does not give j2k's samples.
 
 use core::arch::wasm32::*;
 
@@ -52,6 +53,7 @@ fn quantize_u8(value: v128) -> v128 {
     i32x4_trunc_sat_f32x4(f32x4_add(floor, v128_and(up, f32x4_splat(1.0))))
 }
 
+#[cfg(not(feature = "wasm-unfused"))]
 /// `a * b + c` of two lanes in `f64` ([`crate::native::math::mul_add_in_f64`]), and the lanes
 /// that land on a tie of `f32`.
 #[inline(always)]
@@ -64,6 +66,7 @@ fn mul_add_f64x2(a: v128, b: v128, c: v128) -> (v128, v128) {
     (f32x4_demote_f64x2_zero(wide), tie)
 }
 
+#[cfg(not(feature = "wasm-unfused"))]
 /// [`crate::native::math::mul_add_in_f64`] on four lanes: the result, and a mask of the lanes
 /// that need the fused operation instead (non-zero when any does). Those are the ties of `f32`
 /// and the results in `0 < |x| <= f32::MIN_POSITIVE`, where `f32` has fewer bits than the tie
@@ -85,6 +88,7 @@ fn mul_add_in_f64(a: v128, b: v128, c: v128) -> (v128, v128) {
     (narrow, v128_or(v128_or(first_tie, second_tie), tiny))
 }
 
+#[cfg(not(feature = "wasm-unfused"))]
 /// [`Simd::mul_add`] lane by lane with [`f32::mul_add`]: the rare vectors with a lane that
 /// [`mul_add_in_f64`] cannot round.
 #[cold]
@@ -149,6 +153,17 @@ impl Simd for Simd128 {
         both(a, b, |a, b| f32x4_div(a, b))
     }
     #[inline(always)]
+    #[cfg(feature = "wasm-unfused")]
+    fn mul_add(self, a: V, b: V, c: V) -> V {
+        // Not j2k's samples (see the feature): a product and a sum, each
+        // rounded, as the scalar code does. Not relaxed-simd's multiply-add,
+        // which fuses on some hosts and not on others.
+        both(both(a, b, |a, b| f32x4_mul(a, b)), c, |p, c| {
+            f32x4_add(p, c)
+        })
+    }
+    #[inline(always)]
+    #[cfg(not(feature = "wasm-unfused"))]
     fn mul_add(self, a: V, b: V, c: V) -> V {
         let (low, low_risky) = mul_add_in_f64(a.0, b.0, c.0);
         let (high, high_risky) = mul_add_in_f64(a.1, b.1, c.1);

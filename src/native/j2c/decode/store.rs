@@ -480,8 +480,8 @@ pub(super) fn store<'a>(
                     columns: sample_rect.x0..sample_rect.x1,
                     rows: sample_rect.y0..sample_rect.y1,
                     scale: (u32::from(scale_x), u32::from(scale_y)),
-                    image_size: (image_width, image_height),
                     image_offset: (x_offset, y_offset),
+                    window: (0..image_width, 0..image_height),
                 },
                 &mut channel_data.container,
             );
@@ -1041,6 +1041,25 @@ fn store_region<'a>(
     .apply(&mut idwt_output.coefficients);
 
     let sample_rect = resolution_tile.rect.intersect(idwt_output.rect);
+    if x_shrink_factor == 1 && y_shrink_factor == 1 {
+        upsample::place_subsampled(
+            &upsample::SubsampledPlacement {
+                input: &idwt_output.coefficients,
+                input_stride: idwt_output.rect.width() as usize,
+                component_origin: (idwt_output.rect.x0, idwt_output.rect.y0),
+                columns: sample_rect.x0..sample_rect.x1,
+                rows: sample_rect.y0..sample_rect.y1,
+                scale: (u32::from(scale_x), u32::from(scale_y)),
+                image_offset: (x_offset, y_offset),
+                window: (
+                    output_region.x..region_x1.min(image_width),
+                    output_region.y..region_y1.min(image_height),
+                ),
+            },
+            &mut channel_data.container,
+        );
+        return Ok(());
+    }
     for y in sample_rect.y0..sample_rect.y1 {
         let relative_y = (y - idwt_output.rect.y0) as usize;
         let reference_grid_y = (u32::from(scale_y) * y) / y_shrink_factor;

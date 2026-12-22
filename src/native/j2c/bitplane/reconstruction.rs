@@ -158,12 +158,17 @@ impl MidpointReconstructor {
         };
         let half_step = step * 0.5;
         let refine = u32::from(final_sigprop);
+        // The midpoint bit is `lowest` or the one above it: a select between
+        // the two, not a shift by a per-lane amount, which WebAssembly SIMD
+        // does not have.
+        let (low_bit, high_bit) = (1u32 << lowest, 1u32 << lowest << 1);
         for (sample, &coefficient) in output.iter_mut().zip(coefficients) {
             let bits = coefficient.to_bits();
             let magnitude = bits as u32;
             let negative = (bits >> 63) as u32;
-            let bit = lowest + (refine & !(magnitude >> lowest) & 1);
-            let value = ((magnitude << 1) | (1 << bit)) as f32 * half_step;
+            let up = refine & !(magnitude >> lowest) & 1;
+            let midpoint = if up == 0 { low_bit } else { high_bit };
+            let value = ((magnitude << 1) | midpoint) as f32 * half_step;
             let value = f32::from_bits(value.to_bits() ^ (negative << 31));
             *sample = if magnitude == 0 { 0.0 } else { value };
         }

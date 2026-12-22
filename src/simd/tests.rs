@@ -43,6 +43,7 @@ fn values() -> Vec<f32> {
     values
 }
 
+#[cfg(not(all(target_arch = "wasm32", feature = "wasm-unfused")))]
 /// Lanes of `mul_add` whose sum in `f64` lands on a tie of `f32` or under its normal range, and
 /// ordinary ones beside them.
 fn mul_add_edges() -> [[f32; 8]; 3] {
@@ -113,9 +114,13 @@ fn check<S: Simd>(simd: S) {
         same(simd.mul(a, b), scalar.mul(sa, sb), "mul");
         same(simd.div(a, b), scalar.div(sa, sb), "div");
         same(simd.mul_add(a, b, c), scalar.mul_add(sa, sb, sc), "mul_add");
-        // one rounding of the exact value, as `f32::mul_add`
-        let fused: [f32; 8] = core::array::from_fn(|i| sa[i].mul_add(sb[i], sc[i]));
-        same(simd.mul_add(a, b, c), fused, "mul_add fused");
+        // one rounding of the exact value, as `f32::mul_add` (not with
+        // `wasm-unfused`, which rounds twice on purpose)
+        #[cfg(not(all(target_arch = "wasm32", feature = "wasm-unfused")))]
+        {
+            let fused: [f32; 8] = core::array::from_fn(|i| sa[i].mul_add(sb[i], sc[i]));
+            same(simd.mul_add(a, b, c), fused, "mul_add fused");
+        }
         same(simd.floor(a), scalar.floor(sa), "floor");
         same(
             simd.round_ties_even(a),
@@ -156,10 +161,13 @@ fn check<S: Simd>(simd: S) {
         scalar.store_ycbcr_rgb8([sa, sb, sc], &mut scalar_out);
         assert_eq!(out, scalar_out, "store_ycbcr_rgb8 at {at}");
     }
-    let [a, b, c] = mul_add_edges();
-    let fused: [f32; 8] = core::array::from_fn(|i| a[i].mul_add(b[i], c[i]));
-    let vector = simd.mul_add(simd.load(&a), simd.load(&b), simd.load(&c));
-    assert_eq!(bits(simd.to_array(vector)), bits(fused), "mul_add edges");
+    #[cfg(not(all(target_arch = "wasm32", feature = "wasm-unfused")))]
+    {
+        let [a, b, c] = mul_add_edges();
+        let fused: [f32; 8] = core::array::from_fn(|i| a[i].mul_add(b[i], c[i]));
+        let vector = simd.mul_add(simd.load(&a), simd.load(&b), simd.load(&c));
+        assert_eq!(bits(simd.to_array(vector)), bits(fused), "mul_add edges");
+    }
 }
 
 #[test]
@@ -339,6 +347,7 @@ fn ycbcr_store_gives_the_scalar_bytes_everywhere() {
     }
 }
 
+#[cfg(not(all(target_arch = "wasm32", feature = "wasm-unfused")))]
 /// `mul_add` on pseudo-random bit patterns (subnormals, infinities and NaN among them) and
 /// on products near the bottom of the normal range, against [`f32::mul_add`].
 fn check_mul_add_bits<S: Simd>(simd: S) {
@@ -387,6 +396,7 @@ fn check_mul_add_bits<S: Simd>(simd: S) {
 }
 
 #[test]
+#[cfg(not(all(target_arch = "wasm32", feature = "wasm-unfused")))]
 fn mul_add_is_fused() {
     match super::Isa::current() {
         super::Isa::Scalar => check_mul_add_bits(ScalarSimd),

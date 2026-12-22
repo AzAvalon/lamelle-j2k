@@ -65,7 +65,14 @@ pub(crate) fn classic_decode_workspace_bytes(width: u32, height: u32) -> Result<
     include_elements::<u8>(&mut bytes, layout.scan_units)?;
     include_elements::<u8>(&mut bytes, layout.scan_units)?;
     include_elements::<u32>(&mut bytes, layout.flag_words)?;
+    include_elements::<u64>(&mut bytes, live_words(layout.flag_words))?;
     Ok(bytes)
+}
+
+/// The `u64` words of the live-column bitmap of `flag_words` flag words: a bit each, and a
+/// spare word for the marks past the last.
+fn live_words(flag_words: usize) -> usize {
+    flag_words / 64 + 2
 }
 
 fn include_elements<T>(bytes: &mut usize, count: usize) -> Result<()> {
@@ -96,8 +103,10 @@ pub(super) fn reset_decode_buffers(
         Coefficient::default(),
     )?;
     context.flags.clear();
+    context.live.clear();
     if state_layout != StateLayout::PerCoefficient {
         try_resize_decode_elements(&mut context.flags, layout.flag_words, 0)?;
+        try_resize_decode_elements(&mut context.live, live_words(layout.flag_words), 0)?;
     }
     context.neighbor_significances.clear();
     context.coefficient_states.clear();

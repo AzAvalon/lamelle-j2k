@@ -59,8 +59,8 @@ impl From<J2kRequiredBandRegion> for J2kRect {
 #[must_use]
 pub const fn idwt_required_output_margin(transform: J2kWaveletTransform) -> u32 {
     match transform {
-        J2kWaveletTransform::Reversible53 => 16,
-        J2kWaveletTransform::Irreversible97 => 40,
+        J2kWaveletTransform::Reversible53 => 2,
+        J2kWaveletTransform::Irreversible97 => 4,
     }
 }
 

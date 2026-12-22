@@ -77,6 +77,7 @@ decode one image then another, the first hostile or cut short, and compare.
 | Feature | What it adds |
 |---|---|
 | `simd` (default) | The vector kernels: AVX2 on x86-64 (chosen at run time), NEON on aarch64, `simd128` on WebAssembly. `LAMELLE_J2K_SIMD=scalar` caps them. This is the only code with `unsafe`: without the feature, the crate forbids `unsafe` and gives the same pixels, more slowly. |
+| `wasm-unfused` | WebAssembly only: multiply-adds round the product and the sum apart instead of computing the fused result in `f64`. The 9/7 decode runs about twice as fast in the browser; samples may differ from j2k's in the last place before rounding, so pixels may differ by one. Other targets ignore it. |
 | `fuzzing` | The entry points of the fuzz targets. They are not part of the API. |
 
 ## Speed
