@@ -6,6 +6,9 @@
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[allow(clippy::multiple_unsafe_ops_per_block)]
 mod avx2;
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[allow(clippy::multiple_unsafe_ops_per_block)]
+mod avx512;
 #[cfg(target_arch = "aarch64")]
 #[allow(clippy::multiple_unsafe_ops_per_block)]
 mod neon;

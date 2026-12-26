@@ -352,6 +352,9 @@ pub(crate) fn rgb8_pack(ycbcr: bool) -> fn([&[f32]; 3], &mut [u8]) {
 #[inline(always)]
 fn pack_rgb8_at<const YCBCR: bool, S: Simd>(simd: S, [r, g, b]: [&[f32]; 3], output: &mut [u8]) {
     let len = (output.len() / 3).min(r.len()).min(g.len()).min(b.len());
+    if simd.wide_pack_rgb8::<YCBCR>([r, g, b], &mut output[..3 * len]) {
+        return;
+    }
     // Whole blocks of eight pixels on vectors, then the rest.
     let blocks = len / 8;
     for (block, out) in output[..24 * blocks]
