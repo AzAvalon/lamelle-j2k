@@ -137,6 +137,16 @@ impl Job {
     }
 }
 
+/// The gather reads token indices as `i32`: more tokens are refused before any allocation.
+#[test]
+fn a_batch_has_no_more_tokens_than_the_gather_can_index() {
+    const MOST: usize = i32::MAX as usize;
+    let mut batch = Batch::default();
+    assert!(!batch.reserve(1, MOST - 1, 1));
+    assert_eq!(batch.allocated_bytes(), 0);
+    assert!(batch.reserve(1, 100, 1));
+}
+
 #[test]
 fn the_lanes_give_the_scalar_coefficients() {
     if !available() {
