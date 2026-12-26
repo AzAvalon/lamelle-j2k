@@ -159,14 +159,16 @@ impl<'a> ArithmeticDecoder<'a> {
         //   exchange_mps: d = mps ^ cond,       flip when cond,      index = cond*nlps + inv*nmps
         //   exchange_lps: d = mps ^ inv_cond,   flip when inv_cond,  index = cond*nmps + inv*nlps
         // so both are handled by XOR-ing cond with is_lps.
-        let is_lps = u32::from((self.c >> 48) as u32 >= a);
+        // C_high >= A is C >= A << 48, whose subtraction gives both the test and the new C.
+        let (reduced, mps_side) = self.c.overflowing_sub(u64::from(a) << 48);
+        let is_lps = u32::from(!mps_side);
         // A probability-state transition happens exactly when A renormalizes:
         // on every LPS, and on an MPS that leaves A below 0x8000.
         let transition = is_lps | u32::from(a < 0x8000);
 
         // LPS: C -= A << 16 and A = Qe; MPS: A stays A - Qe.
         let lps_mask = is_lps.wrapping_neg();
-        self.c -= (u64::from(a) << 48) & u64::from(is_lps).wrapping_neg();
+        self.c = if mps_side { self.c } else { reduced };
         self.a = (a & !lps_mask) | (qe & lps_mask);
 
         // Same condition as in exchange_mps / exchange_lps. Without a
