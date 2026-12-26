@@ -272,6 +272,49 @@ fn decode(
     })
 }
 
+/// Blocks whose passes are spread over several layers: the lanes join their bytes.
+#[test]
+fn blocks_of_several_layers() {
+    if !available() {
+        return;
+    }
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/gray8-layers.j2k");
+    let data = std::fs::read(path).unwrap();
+    // COD: marker, length, style, progression, then the layers
+    let cod = data.windows(2).position(|it| it == [0xFF, 0x52]).unwrap();
+    assert_eq!(data[cod + 6..cod + 8], [0, 4]);
+    let scalar = decode(&mut Decoder::new(), "scalar", &data, 0);
+    assert!(scalar.is_ok());
+    BLOCKS.set(0);
+    assert!(decode(&mut Decoder::new(), "avx512", &data, 0) == scalar);
+    assert!(BLOCKS.get() > 0, "the lanes decoded nothing");
+}
+
+/// A region of interest by maxshift: every coefficient that is not zero was coded `shift`
+/// bit-planes higher, so a lossless image with that marker added keeps its samples.
+#[test]
+fn a_region_of_interest_shifts_the_bit_planes() {
+    if !available() {
+        return;
+    }
+    let plain = encoded(&mut Random(5), false);
+    let first = plain.windows(2).position(|it| it == [0xFF, 0x90]).unwrap();
+    let expected = decode(&mut Decoder::new(), "scalar", &plain, 0);
+    assert!(expected.is_ok());
+    for shift in [2, 9] {
+        let mut data = plain[..first].to_vec();
+        for component in 0..3 {
+            // RGN: marker, length, component, style, shift
+            data.extend([0xFF, 0x5E, 0, 5, component, 0, shift]);
+        }
+        data.extend(&plain[first..]);
+        assert!(decode(&mut Decoder::new(), "scalar", &data, 0) == expected);
+        BLOCKS.set(0);
+        assert!(decode(&mut Decoder::new(), "avx512", &data, 0) == expected);
+        assert!(BLOCKS.get() > 0, "the lanes decoded nothing");
+    }
+}
+
 #[test]
 fn whole_decodes_give_the_scalar_results_and_errors() {
     if !available() {

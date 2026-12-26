@@ -427,7 +427,7 @@ mod wide {
     use alloc::vec::Vec;
 
     use super::values;
-    use crate::math::dwt;
+    use crate::math::{dwt, mct};
     use crate::native::math::{ScalarSimd, Simd};
     use crate::simd::vector::Avx2;
 
@@ -439,6 +439,23 @@ mod wide {
         (0..count)
             .map(|i| values[(from + 7 * i) % values.len()] * 100.0)
             .collect()
+    }
+
+    /// One sample of lifting step `step` from its two neighbours.
+    fn lift<const REVERSIBLE: bool>(step: usize, value: f32, before: f32, after: f32) -> f32 {
+        const STEPS: [f32; 4] = [
+            dwt::IDWT97_NEG_DELTA_F32,
+            dwt::IDWT97_NEG_GAMMA_F32,
+            dwt::IDWT97_NEG_BETA_F32,
+            dwt::IDWT97_NEG_ALPHA_F32,
+        ];
+        if !REVERSIBLE {
+            (before + after).mul_add(STEPS[step], value)
+        } else if step == 0 {
+            value - ((before + after) * 0.25 + 0.5).floor()
+        } else {
+            value + ((before + after) * 0.5).floor()
+        }
     }
 
     /// A row that starts low-pass, lifted in place over its symmetric extension.
@@ -455,28 +472,11 @@ mod wide {
                 if REVERSIBLE { value } else { value * scale }
             })
             .collect();
-        let steps = [
-            dwt::IDWT97_NEG_DELTA_F32,
-            dwt::IDWT97_NEG_GAMMA_F32,
-            dwt::IDWT97_NEG_BETA_F32,
-            dwt::IDWT97_NEG_ALPHA_F32,
-        ];
-        for (step, coefficient) in
-            steps
-                .into_iter()
-                .enumerate()
-                .take(if REVERSIBLE { 2 } else { 4 })
-        {
+        for step in 0..if REVERSIBLE { 2 } else { 4 } {
             for i in (step % 2..len).step_by(2) {
                 let left = row[if i == 0 { 1 } else { i - 1 }];
                 let right = row[if i + 1 == len { len - 2 } else { i + 1 }];
-                row[i] = if !REVERSIBLE {
-                    (left + right).mul_add(coefficient, row[i])
-                } else if step == 0 {
-                    row[i] - ((left + right) * 0.25 + 0.5).floor()
-                } else {
-                    row[i] + ((left + right) * 0.5).floor()
-                };
+                row[i] = lift::<REVERSIBLE>(step, row[i], left, right);
             }
         }
         row
@@ -552,6 +552,95 @@ mod wide {
         }
     }
 
+    /// The 9/7 colour transform of [`crate::native::j2c`]'s fused pack, a pixel at a time, then
+    /// the scalar pack.
+    fn converted<const CENTERED: bool, const YCBCR: bool>(
+        [luma, cb, cr]: [&[f32]; 3],
+        addends: [f32; 3],
+        shift: [f32; 3],
+    ) -> Vec<u8> {
+        let mut planes = [luma, luma, luma].map(<[f32]>::to_vec);
+        for (at, ((&y, &b), &r)) in luma.iter().zip(cb).zip(cr).enumerate() {
+            let rgb = [
+                r.mul_add(mct::ICT_INV_R_CR, y),
+                r.mul_add(mct::ICT_INV_G_CR, b.mul_add(mct::ICT_INV_G_CB, y)),
+                b.mul_add(mct::ICT_INV_B_CB, y),
+            ];
+            for channel in 0..3 {
+                let value = rgb[channel] + addends[channel];
+                planes[channel][at] = if CENTERED {
+                    value.round_ties_even() + shift[channel]
+                } else {
+                    value
+                };
+            }
+        }
+        packed::<YCBCR>([&planes[0], &planes[1], &planes[2]])
+    }
+
+    fn check_ict<const CENTERED: bool, const YCBCR: bool>(simd: Avx2<true>) {
+        let samples = values();
+        let (addends, shift) = ([0.25, 128.0, -3.5], [128.0, 1.0, 127.5]);
+        for len in (0..100).chain([samples.len()]) {
+            let planes = [3, 8, 14].map(|from| {
+                (0..len)
+                    .map(|i| samples[(from + i) % samples.len()])
+                    .collect::<Vec<f32>>()
+            });
+            let planes = [&planes[0][..], &planes[1], &planes[2]];
+            let mut out = alloc::vec![7_u8; 3 * len];
+            assert!(simd.wide_ict_rgb8::<CENTERED, YCBCR>(planes, addends, shift, &mut out));
+            let expected = converted::<CENTERED, YCBCR>(planes, addends, shift);
+            assert!(
+                out == expected,
+                "{len} pixels, centered {CENTERED}, YCbCr {YCBCR}"
+            );
+        }
+    }
+
+    /// The wavefronts of a window one after the other, a sample at a time: `steps` steps each,
+    /// the first on the lowest row, every one from the rows above and below its own.
+    fn check_window<const REVERSIBLE: bool, const ROWS: usize>(simd: Avx2<true>) {
+        let steps = if REVERSIBLE { 2 } else { 4 };
+        for width in 1..100 {
+            let rows: Vec<Vec<f32>> = (0..ROWS)
+                .map(|row| {
+                    let mut row = finite(width, 37 * row + width);
+                    if REVERSIBLE {
+                        row.iter_mut().for_each(|value| *value = value.trunc());
+                    }
+                    row
+                })
+                .collect();
+            let mut expected = rows.clone();
+            for wavefront in 0..(ROWS - steps) / 2 {
+                for step in 0..steps {
+                    let row = 2 * wavefront + steps - step;
+                    let [above, now, below] = &mut expected[row - 1..=row + 1] else {
+                        unreachable!()
+                    };
+                    for ((now, &above), &below) in now.iter_mut().zip(&*above).zip(&*below) {
+                        *now = lift::<REVERSIBLE>(step, *now, above, below);
+                    }
+                }
+            }
+            let mut lifted = rows;
+            let mut window: Vec<&mut [f32]> = lifted.iter_mut().map(Vec::as_mut_slice).collect();
+            let window: &mut [&mut [f32]; ROWS] = window.as_mut_slice().try_into().unwrap();
+            assert!(simd.wide_lift_window::<REVERSIBLE, ROWS>(window));
+            for (row, (lifted, expected)) in lifted.iter().zip(&expected).enumerate() {
+                let same = lifted
+                    .iter()
+                    .zip(expected)
+                    .all(|(a, b)| a.to_bits() == b.to_bits());
+                assert!(
+                    same,
+                    "row {row} of {ROWS}, {width} wide, reversible {REVERSIBLE}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn sixteen_lane_kernels_match_the_scalar_code() {
         let Some(simd) = Avx2::detect().and_then(Avx2::widen) else {
@@ -561,6 +650,15 @@ mod wide {
             check_rows::<false>(simd);
             check_rows::<true>(simd);
             check_packs(simd);
+            check_ict::<false, false>(simd);
+            check_ict::<true, false>(simd);
+            check_ict::<false, true>(simd);
+            check_ict::<true, true>(simd);
+            // the windows of `idwt::banded`: one wavefront and two
+            check_window::<true, 4>(simd);
+            check_window::<true, 6>(simd);
+            check_window::<false, 6>(simd);
+            check_window::<false, 8>(simd);
         });
     }
 }
