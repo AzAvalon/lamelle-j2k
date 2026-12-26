@@ -146,9 +146,6 @@ BENCH_WASM_OUT ?= $(CURDIR)/target/bench-wasm
 BENCH_ROUNDS ?= 9
 BENCH_REPS ?= 5
 BENCH_CORPORA ?= svs33003-l0 svs33003-l1 svs33005-l0 svs33005-l1 vsi g16-lossless rgb16-lossy ht-g16-lossless ht-rgb8-lossless ht-rgb8-lossy ht5-g16-lossless ht5-rgb8-lossless ht5-rgb8-lossy
-# the most that lamelle-j2k's SIMD rows run (LAMELLE_J2K_SIMD): AVX2 on x86-64, NEON on arm64.
-# `avx512` measures AVX-512 on a processor that has it
-BENCH_SIMD ?= avx2
 # one core: the second when there is one (the first takes the interrupts)
 BENCH_CPU ?= $(shell [ "$$(nproc)" -gt 1 ] && echo 1 || echo 0)
 
@@ -169,7 +166,7 @@ check-corpus:
 ## j2k's first. Results (cells.tsv, results.md, and summary.json for the site) in BENCH_OUT.
 bench:
 	cargo build --release --locked -p lamelle-j2k-bench
-	LAMELLE_J2K_SIMD=$(BENCH_SIMD) taskset -c $(BENCH_CPU) target/release/lamelle-j2k-bench run --rounds $(BENCH_ROUNDS) --reps $(BENCH_REPS) \
+	taskset -c $(BENCH_CPU) target/release/lamelle-j2k-bench run --rounds $(BENCH_ROUNDS) --reps $(BENCH_REPS) \
 		--reduce 0,1,2,3 $(foreach c,$(BENCH_CORPORA),--corpus $(c)=$(CORPUS_DIR)/$(c)) \
 		--flags "$$(rustc -V), RUSTFLAGS from .cargo/config.toml" --out $(BENCH_OUT)
 
@@ -230,6 +227,8 @@ BENCH_SELF_OUT ?= $(CURDIR)/target/bench-self
 BENCH_SELF_ROUNDS ?= 3
 BENCH_SELF_REPS ?= 3
 BENCH_SELF_CORPORA ?= svs33003-l0 g16-lossless ht-rgb8-lossy
+# the level of the rows `simd` on x86-64 (avx512: on a processor that has it); no cap elsewhere
+BENCH_SELF_SIMD ?= avx2
 SELF_RUN = taskset -c $(BENCH_CPU) target/release/lamelle-j2k-bench run --decoders none --rounds $(BENCH_SELF_ROUNDS) \
 	--reps $(BENCH_SELF_REPS) --reduce 0,1 $(foreach c,$(BENCH_SELF_CORPORA),--corpus $(c)=$(CORPUS_DIR)/$(c))
 # BASE checked out in BENCH_SELF_OUT/base-src (a worktree, removed once built)
@@ -246,7 +245,7 @@ bench-self:
 	cargo build --release --locked -p lamelle-j2k-bench
 	args=(); \
 	for k in simd scalar; do \
-		if [ $$k = scalar ]; then env="LAMELLE_J2K_SIMD=scalar"; else env="LAMELLE_J2K_SIMD=$(BENCH_SIMD)"; fi; \
+		if [ $$k = scalar ]; then env="LAMELLE_J2K_SIMD=scalar"; else env="LAMELLE_J2K_SIMD=$(BENCH_SELF_SIMD)"; fi; \
 		for p in base: pr: pr:.2 base:.2; do \
 			side=$${p%%:*}; id="lamelle-j2k@$$side-$$k$${p#*:}"; bin=$(BENCH_SELF_OUT)/base-target/release/lamelle-j2k-bench; \
 			[ $$side = pr ] && bin=$(CURDIR)/target/release/lamelle-j2k-bench; \

@@ -11,8 +11,8 @@ publish = false
 [lints]
 workspace = true
 
-# lamelle-j2k with AVX-512, which `LAMELLE_J2K_SIMD` caps (`BENCH_SIMD` of the Makefile: AVX2 unless
-# asked), the j2k crate it derives from (on one thread), petunia-jpeg2000 (pure Rust, at its
+# lamelle-j2k with AVX-512 (only the row `lamelle-j2k-avx512` runs it: the others are capped at
+# AVX2), the j2k crate it derives from (on one thread), petunia-jpeg2000 (pure Rust, at its
 # latest release; MPL-2.0, a dependency of this unpublished crate only: deny.toml) and OpenJPEG (C,
 # through openjpeg-sys), lamelle's decoder today. OpenJPEG is not built for WebAssembly, where the bench
 # binary only answers the native harness (`external`).

@@ -185,7 +185,7 @@ fn main() -> std::process::ExitCode {
 mod native {
     use super::{arg, files, fnv1a64, median};
     use lamelle_j2k_bench::Error;
-    use lamelle_j2k_bench::j2k::{DECODERS, decoder, lib, max_reduce};
+    use lamelle_j2k_bench::j2k::{AVX512, DECODERS, decoder, lib, max_reduce};
     use std::fmt::Write as _;
     use std::path::{Path, PathBuf};
     use std::process::Command;
@@ -325,7 +325,7 @@ mod native {
             .copied()
             .filter(|(id, _)| match &only {
                 Some(only) => only.iter().any(|x| x == id),
-                None => !id.starts_with("ycbcr-"),
+                None => *id != AVX512 && !id.starts_with("ycbcr-"),
             })
             .collect();
         let tables = lamelle_j2k_bench::ycbcr::YcbcrTables::openslide();
@@ -545,6 +545,7 @@ mod native {
         let (lib, variant) = match cell.id.split_once('@') {
             Some((lib, variant)) => (lib, variant),
             None if cell.id == "lamelle-j2k-scalar" => ("lamelle-j2k", "scalar"),
+            None if cell.id == AVX512 => ("lamelle-j2k", "avx512"),
             None if cell.id == "lamelle-j2k" && !cell.command => ("lamelle-j2k", "simd"),
             None => (cell.id, "plain"),
         };
