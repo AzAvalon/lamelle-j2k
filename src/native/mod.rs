@@ -105,7 +105,7 @@ pub(crate) use error::{
     ColorError, DecodeError, DecodeErrorClass, DecodingError, FormatError, Result, TileError,
     ValidationError,
 };
-pub(crate) use j2c::{CpuDecodeParallelism, DecoderContext, DecoderWorkspace};
+pub(crate) use j2c::{CpuDecodeParallelism, DecoderContext, DecoderWorkspace, LaneMemory};
 
 mod j2c;
 mod jp2;

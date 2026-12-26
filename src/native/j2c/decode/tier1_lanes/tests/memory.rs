@@ -1,0 +1,215 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+//! The memory of the lanes never refuses an image: at every `max_memory` around the least that
+//! the scalar code needs, a decode with the lanes succeeds when the scalar one does, with the
+//! same samples.
+
+use alloc::vec::Vec;
+
+use j2k::{J2kLosslessEncodeOptions, J2kLosslessSamples, encode_j2k_lossless};
+
+use super::{BLOCKS, Random, available, with_isa};
+use crate::{Decoder, Error, Limits, Region};
+
+/// An image, and how it is decoded: into 16-bit samples or 8-bit ones, all of it or a region.
+struct Case {
+    name: &'static str,
+    data: Vec<u8>,
+    wide: bool,
+    reduce: u8,
+    region: Option<Region>,
+}
+
+/// `components` of noise under `mask` at `depth` bits, coded without loss.
+fn noise(size: (u32, u32), components: u16, depth: u8, levels: u8, mask: u16) -> Vec<u8> {
+    let mut random = Random(u64::from(size.0) << 32 | u64::from(size.1));
+    let samples = size.0 as usize * size.1 as usize * usize::from(components);
+    let pixels: Vec<u8> = (0..samples)
+        .flat_map(|_| {
+            let bytes = random.next().to_le_bytes();
+            let value = u16::from_le_bytes([bytes[0], bytes[1]]) & mask;
+            value
+                .to_le_bytes()
+                .into_iter()
+                .take(1 + usize::from(depth > 8))
+        })
+        .collect();
+    let samples =
+        J2kLosslessSamples::new(&pixels, size.0, size.1, components, depth, false).unwrap();
+    let options = J2kLosslessEncodeOptions::default().with_max_decomposition_levels(Some(levels));
+    encode_j2k_lossless(samples, &options).unwrap().codestream
+}
+
+/// The first position of `marker` in `data`.
+fn find(data: &[u8], marker: [u8; 2]) -> usize {
+    data.windows(2).position(|pair| pair == marker).unwrap()
+}
+
+/// Two tiles of 1024x256 whose image starts 64 columns before the second: the first is small.
+fn small_tile_first() -> Vec<u8> {
+    let tile = |width, index: u8| {
+        let data = noise((width, 256), 3, 8, 1, 0x3F);
+        let start = find(&data, [0xFF, 0x90]);
+        let mut parts = data[start..data.len() - 2].to_vec();
+        // SOT: marker, length, tile index
+        parts[5] = index;
+        (data[..start].to_vec(), parts)
+    };
+    let (_, first) = tile(64, 0);
+    let (mut data, second) = tile(1024, 1);
+    // SIZ: marker, length, capabilities, then Xsiz, Ysiz, XOsiz, YOsiz, XTsiz
+    let size = find(&data, [0xFF, 0x51]) + 6;
+    for (field, value) in [(0, 2048_u32), (2, 960), (4, 1024)] {
+        data[size + 4 * field..][..4].copy_from_slice(&value.to_be_bytes());
+    }
+    data.extend(first);
+    data.extend(second);
+    data.extend([0xFF, 0xD9]);
+    data
+}
+
+fn cases() -> Vec<Case> {
+    let case = |name, data, wide| Case {
+        name,
+        data,
+        wide,
+        reduce: 0,
+        region: None,
+    };
+    let region = Region {
+        x: 16,
+        y: 16,
+        width: 1000,
+        height: 230,
+    };
+    let tiles = small_tile_first();
+    let sixteen = noise((256, 192), 3, 16, 5, 0xFFFF);
+    alloc::vec![
+        case("RGB tiles", tiles.clone(), false),
+        Case {
+            region: Some(region),
+            ..case("RGB tiles, region", tiles.clone(), false)
+        },
+        Case {
+            reduce: 1,
+            ..case("RGB tiles, half", tiles, false)
+        },
+        // magnitudes that `f32` does not hold: the transforms run in integers
+        case("16-bit RGB", sixteen.clone(), true),
+        Case {
+            region: Some(Region {
+                x: 16,
+                y: 16,
+                width: 230,
+                height: 170,
+            }),
+            ..case("16-bit RGB, region", sixteen.clone(), true)
+        },
+        Case {
+            reduce: 1,
+            ..case("16-bit RGB, half", sixteen, true)
+        },
+        case("16-bit gray", noise((320, 256), 1, 16, 5, 0xFFFF), true),
+    ]
+}
+
+/// The samples of `case` with `isa` under `max_memory`.
+fn decode(
+    decoder: &mut Decoder,
+    isa: &str,
+    case: &Case,
+    max_memory: usize,
+) -> Result<Vec<u16>, Error> {
+    decoder.set_limits(Limits {
+        max_memory: max_memory as u64,
+        ..Limits::default()
+    });
+    with_isa(isa, || {
+        let size = Decoder::new().output_size(&case.data, case.reduce, case.region)?;
+        let stride = size.width as usize * usize::from(size.components);
+        let len = stride * size.height as usize;
+        if case.wide {
+            let mut out = alloc::vec![0_u16; len];
+            match case.region {
+                None => decoder.decode_into_u16(&case.data, case.reduce, &mut out, stride),
+                Some(region) => decoder.decode_region_into_u16(
+                    &case.data,
+                    case.reduce,
+                    region,
+                    &mut out,
+                    stride,
+                ),
+            }?;
+            return Ok(out);
+        }
+        let mut out = alloc::vec![0_u8; len];
+        match case.region {
+            None => decoder.decode_into(&case.data, case.reduce, &mut out, stride),
+            Some(region) => {
+                decoder.decode_region_into(&case.data, case.reduce, region, &mut out, stride)
+            }
+        }?;
+        Ok(out.into_iter().map(u16::from).collect())
+    })
+}
+
+#[test]
+fn the_lanes_refuse_no_image_that_the_scalar_code_decodes() {
+    if !available() {
+        return;
+    }
+    const MOST: usize = 64 << 20;
+    // limits tried for each multiple of the least one, near it and past it
+    const FINE: usize = 50;
+    const COARSE: usize = 4;
+    let mut failures = Vec::new();
+    for case in cases() {
+        BLOCKS.set(0);
+        let expected = decode(&mut Decoder::new(), "scalar", &case, MOST);
+        assert!(expected.is_ok(), "{}: {:?}", case.name, expected.err());
+        assert!(decode(&mut Decoder::new(), "avx512", &case, MOST) == expected);
+        assert!(BLOCKS.get() > 0, "{}: the lanes decoded nothing", case.name);
+        // the least memory of the scalar code, to the byte
+        let (mut refused, mut least) = (0, MOST);
+        while least - refused > 1 {
+            let middle = refused.midpoint(least);
+            if decode(&mut Decoder::new(), "scalar", &case, middle).is_ok() {
+                least = middle;
+            } else {
+                refused = middle;
+            }
+        }
+        // From just under it to where the lanes fit with room to spare. A decoder that has
+        // decoded keeps memory, with that of the lanes, which must not count against it either;
+        // the scalar code may itself refuse the image for what it kept.
+        let again = |isa, limit| {
+            let mut decoder = Decoder::new();
+            decode(&mut decoder, isa, &case, MOST).unwrap();
+            decode(&mut decoder, isa, &case, limit)
+        };
+        let (mut first, mut last, mut count) = (usize::MAX, 0, 0);
+        let limits = (least - 2..least + 3)
+            .chain((least..least + least / 4).step_by(least / FINE))
+            .chain((least..5 * least).step_by(least / COARSE));
+        for limit in limits {
+            let scalar = if limit < least {
+                Err(Error::LimitExceeded)
+            } else {
+                expected.clone()
+            };
+            let lanes = decode(&mut Decoder::new(), "avx512", &case, limit);
+            let refused_again =
+                again("avx512", limit) != scalar && again("scalar", limit) == scalar;
+            if lanes != scalar || refused_again {
+                (first, last, count) = (first.min(limit), last.max(limit), count + 1);
+            }
+        }
+        if count > 0 {
+            failures.push(alloc::format!(
+                "{}: scalar needs {least}, the lanes differ at {count} limits from {first} to {last}",
+                case.name
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}

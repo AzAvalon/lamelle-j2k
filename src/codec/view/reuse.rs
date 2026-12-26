@@ -40,6 +40,9 @@ impl J2kDecoder<'_> {
         self.native_context
             .set_cpu_decode_parallelism(CpuDecodeParallelism::Serial);
         self.native_context.set_ycbcr(request.ycbcr);
+        if self.native_context.holds_lane_memory() {
+            control.lanes.record();
+        }
         let result = self.decode_request(request, out, stride, fmt, control);
         let kept = self.native_context.retained_allocation_bytes();
         if result.is_err() || kept.is_ok_and(|bytes| bytes > retain_cap) || kept.is_err() {

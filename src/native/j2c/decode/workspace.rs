@@ -218,6 +218,11 @@ impl DecoderContext<'_> {
         self.workspace_stats.retained_idwt_bytes = retained_idwt_bytes;
     }
 
+    /// Whether the last decode left the memory of the Tier-1 lanes.
+    pub(crate) fn holds_lane_memory(&self) -> bool {
+        self.tile_decode_context.tier1_lanes.allocated_bytes() > 0
+    }
+
     pub(crate) fn retained_decode_bytes(&self) -> crate::native::Result<usize> {
         self.retained_allocation_bytes()
     }
