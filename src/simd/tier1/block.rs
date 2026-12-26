@@ -64,7 +64,10 @@ impl Batch {
     }
 
     /// Adds a block of at most 31 bit-planes, `passes` at most `3 * bitplanes - 2`.
-    #[allow(clippy::cast_possible_truncation, reason = "a token arena of one tile")]
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "`fits` refuses a batch of more tokens before anything reads the index"
+    )]
     pub(crate) fn push(
         &mut self,
         data: &[u8],
@@ -114,14 +117,13 @@ impl Batch {
     }
 
     /// Room for `blocks` blocks of `bytes` bytes and `samples` samples in all; false when the
-    /// allocator has none.
+    /// lanes cannot index the tokens or the allocator has no room.
     pub(crate) fn reserve(&mut self, blocks: usize, bytes: usize, samples: usize) -> bool {
         self.clear();
-        self.blocks.try_reserve_exact(blocks).is_ok()
-            && self
-                .tokens
-                .try_reserve_exact(Self::tokens(blocks, bytes))
-                .is_ok()
+        let tokens = Self::tokens(blocks, bytes);
+        Self::fits(tokens)
+            && self.blocks.try_reserve_exact(blocks).is_ok()
+            && self.tokens.try_reserve_exact(tokens).is_ok()
             && self.output.try_reserve_exact(samples).is_ok()
     }
 
@@ -129,6 +131,11 @@ impl Batch {
     /// block's end.
     const fn tokens(blocks: usize, bytes: usize) -> usize {
         bytes + 2 * blocks
+    }
+
+    /// Whether the lanes can index `tokens` tokens: a gather takes its indices as `i32`.
+    pub(super) const fn fits(tokens: usize) -> bool {
+        tokens <= i32::MAX as usize
     }
 
     /// Bytes that [`Self::reserve`] asks for.

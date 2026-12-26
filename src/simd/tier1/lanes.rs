@@ -221,12 +221,11 @@ impl Engine {
     }
 
     /// Decodes every block of `batch` into its output. Returns false without touching it on a
-    /// processor without the instructions.
+    /// processor without the instructions, or when the batch has more tokens than they index.
     pub(crate) fn decode(&mut self, batch: &mut Batch) -> bool {
-        if !available() {
+        if !available() || !Batch::fits(batch.tokens.len()) {
             return false;
         }
-        // Every read of `tokens` stops at a marker.
         // SAFETY: the processor has the features of `run`.
         unsafe { run(self, batch) };
         true
@@ -774,7 +773,8 @@ fn step(group: &mut Group, t: &Constants, tokens: &[u32]) {
             break;
         }
         // SAFETY: a lane's index starts at its block's first token and moves on only while
-        // bit 4 says another follows; a block's last token, a marker, has it clear.
+        // bit 4 says another follows; a block's last token, a marker, has it clear. So it is
+        // below `tokens.len()`, which `Engine::decode` checked to fit the gather's `i32`.
         let token = unsafe {
             _mm512_mask_i32gather_epi32::<4>(zero, out, at, tokens.as_ptr().cast::<i32>())
         };
