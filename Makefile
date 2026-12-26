@@ -60,8 +60,8 @@ test:
 	cargo test -p lamelle-j2k --doc --all-features
 
 ## The tests with the vector kernels capped at each instruction set below the processor's best
-## (LAMELLE_J2K_SIMD): on x86-64, scalar and SSE2 besides AVX2.
-ISAS ?= $(if $(filter x86_64,$(shell uname -m)),scalar sse2,scalar)
+## (LAMELLE_J2K_SIMD): on x86-64, scalar and AVX2 below AVX-512.
+ISAS ?= $(if $(filter x86_64,$(shell uname -m)),scalar avx2,scalar)
 test-isa:
 	for isa in $(ISAS); do LAMELLE_J2K_SIMD=$$isa cargo nextest run -p lamelle-j2k --all-features --no-fail-fast; done
 

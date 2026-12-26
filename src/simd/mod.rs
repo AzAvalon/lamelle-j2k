@@ -1,8 +1,8 @@
 //! Vector kernels: the only code of the crate with `unsafe` (feature `simd`). Each backend runs
 //! the eight-lane operations of `crate::native::math::Simd` (the wavelet lifting, the inverse
 //! colour transforms, the 8-bit pack) on `core::arch` vectors and gives the scalar code's values,
-//! which stays the reference and the fallback: AVX2 with FMA on x86 (chosen at run time), NEON
-//! on aarch64, `simd128` on wasm32.
+//! which stays the reference and the fallback: AVX2 with FMA on x86, with sixteen lanes for the
+//! hottest kernels on AVX-512 (both chosen at run time), NEON on aarch64, `simd128` on wasm32.
 // On a target without vector kernels the dispatch always picks the scalar code.
 #![cfg_attr(
     not(any(
