@@ -16,7 +16,8 @@ pub struct Fixture {
 }
 
 /// The fixtures of `tests/data`: name, width, height, components, bits. `cargo test --test
-/// generate -- --ignored` makes them again, with j2k 0.15's encoder.
+/// generate -- --ignored` makes them again, with j2k 0.15's encoder, but for `gray8-layers`, by
+/// OpenJPEG 2.5.4: four quality layers without a termination between them, which j2k cannot make.
 const FIXTURES: &[(&str, u32, u32, u16, u8)] = &[
     ("gray8", 67, 65, 1, 8),
     ("rgb8", 70, 66, 3, 8),
@@ -42,6 +43,7 @@ const FIXTURES: &[(&str, u32, u32, u16, u8)] = &[
     ("ht-rgb8-tiled", 100, 80, 3, 8),
     ("rgb12", 66, 69, 3, 12),
     ("ht-rgb12-lossy", 71, 66, 3, 12),
+    ("gray8-layers", 160, 144, 1, 8),
 ];
 
 /// The fixtures: classic and HT block coding, lossless (5/3, RCT) and lossy (9/7, ICT), 8 to 16

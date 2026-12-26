@@ -77,3 +77,56 @@ fn a_reused_decoder_across_instruction_sets() {
         }
     }
 }
+
+/// Tiles of 17 to 63 samples a side, which start on odd columns and rows: their levels are of
+/// 16x16 samples and more, too small for j2k to lift in bands, which this crate does.
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn small_levels_at_odd_origins_give_j2ks_pixels() {
+    use j2k::{
+        J2kLosslessEncodeOptions, J2kLosslessSamples, J2kLossyEncodeOptions, J2kLossySamples,
+        encode_j2k_lossless, encode_j2k_lossy,
+    };
+    let mut random = Lcg(11);
+    let sides = [17, 19, 23, 31, 33, 37, 47, 53, 63];
+    for (index, &width) in sides.iter().enumerate() {
+        for &height in &[sides[8 - index], 17, 35, 63] {
+            let (w, h) = (3 * width, 2 * height);
+            let pixels: Vec<u8> = (0..w * h * 3)
+                .map(|at| u8::try_from(at / 3 % w + random.below(60)).unwrap())
+                .collect();
+            for levels in 1..3 {
+                for lossy in [false, true] {
+                    let tile = Some((width, height));
+                    let data = if lossy {
+                        let samples = J2kLossySamples::new(&pixels, w, h, 3, 8, false).unwrap();
+                        let options = J2kLossyEncodeOptions::default()
+                            .with_max_decomposition_levels(Some(levels))
+                            .with_tile_size(tile);
+                        encode_j2k_lossy(samples, &options).unwrap().codestream
+                    } else {
+                        let samples = J2kLosslessSamples::new(&pixels, w, h, 3, 8, false).unwrap();
+                        let options = J2kLosslessEncodeOptions::default()
+                            .with_max_decomposition_levels(Some(levels))
+                            .with_tile_size(tile);
+                        encode_j2k_lossless(samples, &options).unwrap().codestream
+                    };
+                    for reduce in 0..=read_header(&data).unwrap().reductions {
+                        let expected = common::reference(&data, reduce, None, false);
+                        for set in instruction_sets() {
+                            let (_, ours) = with_instruction_set(set, || {
+                                common::decode(&mut Decoder::new(), &data, reduce, None, false, 0)
+                            })
+                            .unwrap();
+                            assert!(
+                                ours == expected,
+                                "tiles of {width}x{height}, {levels} levels, lossy {lossy}, at \
+                                 {reduce} on {set}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
