@@ -402,7 +402,7 @@ mod lanes {
         let decoded = lanes
             .engine
             .as_mut()
-            .is_some_and(|engine| engine.decode::<false>(&mut lanes.batch));
+            .is_some_and(|engine| engine.decode(&mut lanes.batch));
         if !decoded {
             return give_up(tile_ctx, storage, held);
         }

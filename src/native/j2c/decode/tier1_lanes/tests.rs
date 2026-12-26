@@ -167,7 +167,7 @@ fn the_lanes_give_the_scalar_coefficients() {
                 band,
             );
         }
-        assert!(engine.decode::<false>(&mut batch));
+        assert!(engine.decode(&mut batch));
         for (index, job) in jobs.iter().enumerate() {
             assert!(
                 batch.coefficients(index) == job.scalar(&mut context),

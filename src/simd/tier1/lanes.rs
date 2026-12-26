@@ -21,7 +21,6 @@ pub(crate) fn available() -> bool {
         && std::is_x86_feature_detected!("avx512cd")
         && std::is_x86_feature_detected!("avx512vbmi")
         && std::is_x86_feature_detected!("avx512vbmi2")
-        && std::is_x86_feature_detected!("avx512vpopcntdq")
         && std::is_x86_feature_detected!("bmi1")
         && std::is_x86_feature_detected!("bmi2")
         && std::is_x86_feature_detected!("lzcnt")
@@ -168,16 +167,6 @@ struct Masks {
     rows: [u16; 4],
 }
 
-/// Decisions and iterations, for the benchmark.
-#[cfg_attr(not(test), allow(dead_code, reason = "only the benchmark reads them"))]
-#[derive(Default, Clone, Copy, Debug)]
-pub(crate) struct Stats {
-    pub(crate) steps: u64,
-    pub(crate) decisions: u64,
-    pub(crate) skips: u64,
-    pub(crate) units: u64,
-}
-
 struct Group {
     registers: Registers,
     masks: Masks,
@@ -197,7 +186,6 @@ impl Default for Group {
 pub(crate) struct Engine {
     tables: Box<Tables>,
     group: Box<Group>,
-    pub(crate) stats: Stats,
 }
 
 impl Engine {
@@ -205,7 +193,6 @@ impl Engine {
         Self {
             tables: Box::new(Tables::new()),
             group: Box::default(),
-            stats: Stats::default(),
         }
     }
 
@@ -235,13 +222,13 @@ impl Engine {
 
     /// Decodes every block of `batch` into its output. Returns false without touching it on a
     /// processor without the instructions.
-    pub(crate) fn decode<const STATS: bool>(&mut self, batch: &mut Batch) -> bool {
+    pub(crate) fn decode(&mut self, batch: &mut Batch) -> bool {
         if !available() {
             return false;
         }
         // Every read of `tokens` stops at a marker.
         // SAFETY: the processor has the features of `run`.
-        unsafe { run::<STATS>(self, batch) };
+        unsafe { run(self, batch) };
         true
     }
 }
@@ -284,14 +271,10 @@ fn load_words32(words: &[u16; 32]) -> __m512i {
 }
 
 #[target_feature(
-    enable = "avx512f,avx512bw,avx512dq,avx512vl,avx512cd,avx512vbmi,avx512vbmi2,avx512vpopcntdq,bmi1,bmi2,lzcnt,popcnt"
+    enable = "avx512f,avx512bw,avx512dq,avx512vl,avx512cd,avx512vbmi,avx512vbmi2,bmi1,bmi2,lzcnt,popcnt"
 )]
-fn run<const STATS: bool>(engine: &mut Engine, batch: &mut Batch) {
-    let Engine {
-        tables,
-        group,
-        stats,
-    } = engine;
+fn run(engine: &mut Engine, batch: &mut Batch) {
+    let Engine { tables, group } = engine;
     let Batch {
         blocks,
         tokens,
@@ -347,16 +330,13 @@ fn run<const STATS: bool>(engine: &mut Engine, batch: &mut Batch) {
             while need != 0 {
                 let lane = need.trailing_zeros() as usize;
                 need &= need - 1;
-                if STATS {
-                    stats.units += 1;
-                }
                 group.advance(lane, blocks, output, &mut next);
             }
             if group.masks.alive == 0 {
                 break;
             }
         }
-        step::<STATS>(group, &t, tokens, stats);
+        step(group, &t, tokens);
     }
 }
 
@@ -396,7 +376,7 @@ impl Group {
     }
 
     #[target_feature(
-        enable = "avx512f,avx512bw,avx512dq,avx512vl,avx512cd,avx512vbmi,avx512vbmi2,avx512vpopcntdq,bmi1,bmi2,lzcnt,popcnt"
+        enable = "avx512f,avx512bw,avx512dq,avx512vl,avx512cd,avx512vbmi,avx512vbmi2,bmi1,bmi2,lzcnt,popcnt"
     )]
     fn start(&mut self, lane: usize, index: usize, block: &Block) {
         let r = &mut self.registers;
@@ -438,7 +418,7 @@ impl Group {
     /// Puts the unit of `lane` away and loads the next one with something to decode.
     #[inline(never)]
     #[target_feature(
-        enable = "avx512f,avx512bw,avx512dq,avx512vl,avx512cd,avx512vbmi,avx512vbmi2,avx512vpopcntdq,bmi1,bmi2,lzcnt,popcnt"
+        enable = "avx512f,avx512bw,avx512dq,avx512vl,avx512cd,avx512vbmi,avx512vbmi2,bmi1,bmi2,lzcnt,popcnt"
     )]
     fn advance(&mut self, lane: usize, blocks: &[Block], output: &mut [u32], next: &mut usize) {
         loop {
@@ -491,7 +471,7 @@ impl Group {
     /// Stores the state of the lane's unit.
     #[inline]
     #[target_feature(
-        enable = "avx512f,avx512bw,avx512dq,avx512vl,avx512cd,avx512vbmi,avx512vbmi2,avx512vpopcntdq,bmi1,bmi2,lzcnt,popcnt"
+        enable = "avx512f,avx512bw,avx512dq,avx512vl,avx512cd,avx512vbmi,avx512vbmi2,bmi1,bmi2,lzcnt,popcnt"
     )]
     fn put(&mut self, lane: usize, bitplanes: u8) {
         let r = &mut self.registers;
@@ -519,7 +499,7 @@ impl Group {
     /// refinement marks, when there is none.
     #[inline]
     #[target_feature(
-        enable = "avx512f,avx512bw,avx512dq,avx512vl,avx512cd,avx512vbmi,avx512vbmi2,avx512vpopcntdq,bmi1,bmi2,lzcnt,popcnt"
+        enable = "avx512f,avx512bw,avx512dq,avx512vl,avx512cd,avx512vbmi,avx512vbmi2,bmi1,bmi2,lzcnt,popcnt"
     )]
     fn take(&mut self, lane: usize, block: &Block) -> bool {
         let m = self.masks;
@@ -612,9 +592,9 @@ fn surround(
 /// One decision in every lane.
 #[inline]
 #[target_feature(
-    enable = "avx512f,avx512bw,avx512dq,avx512vl,avx512cd,avx512vbmi,avx512vbmi2,avx512vpopcntdq,bmi1,bmi2,lzcnt,popcnt"
+    enable = "avx512f,avx512bw,avx512dq,avx512vl,avx512cd,avx512vbmi,avx512vbmi2,bmi1,bmi2,lzcnt,popcnt"
 )]
-fn step<const STATS: bool>(group: &mut Group, t: &Constants, tokens: &[u32], stats: &mut Stats) {
+fn step(group: &mut Group, t: &Constants, tokens: &[u32]) {
     let m = group.masks;
     let r = &mut group.registers;
     let set = |x: i32| _mm512_set1_epi32(x);
@@ -746,15 +726,6 @@ fn step<const STATS: bool>(group: &mut Group, t: &Constants, tokens: &[u32], sta
         skip = rl & mps0 & _mm512_test_epi32_mask(n, n);
         range = _mm512_sllv_epi32(_mm512_sub_epi32(_mm512_sllv_epi32(one, n), one), column);
         a_skipped = _mm512_mask_sub_epi32(a_before, skip, a_before, _mm512_mullo_epi32(n, qe));
-        if STATS {
-            let mut counts = V::default();
-            store(&mut counts, n);
-            for lane in 0..16 {
-                if skip >> lane & 1 != 0 {
-                    stats.skips += u64::from(counts.0[lane]);
-                }
-            }
-        }
     }
     let act = m.alive & !skip;
     let rl = rl & !skip;
@@ -884,8 +855,4 @@ fn step<const STATS: bool>(group: &mut Group, t: &Constants, tokens: &[u32], sta
     group.masks.uniform1 = rl & decision;
     group.masks.uniform2 = m.uniform1;
     group.masks.uniform_high = m.uniform1 & decision;
-    if STATS {
-        stats.steps += 1;
-        stats.decisions += u64::from(act.count_ones());
-    }
 }
