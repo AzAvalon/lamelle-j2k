@@ -1,5 +1,6 @@
 //! The instruction set of the kernels: the best the processor has, chosen once, unless
-//! `LAMELLE_J2K_SIMD=scalar` asks for the scalar code (any other value leaves the best).
+//! `LAMELLE_J2K_SIMD` caps it: `scalar` on any processor, `avx2` on one with AVX-512 (any other
+//! value leaves the best).
 
 use std::sync::OnceLock;
 
@@ -16,6 +17,9 @@ pub(crate) enum Isa {
     Scalar,
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     Avx2(Avx2),
+    /// AVX2 compiled with AVX-512, and sixteen lanes where a kernel has them.
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    Avx512(Avx2<true>),
     #[cfg(target_arch = "aarch64")]
     Neon(Neon),
     #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
@@ -27,7 +31,7 @@ impl Isa {
     fn best() -> Self {
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         if let Some(token) = Avx2::detect() {
-            return Self::Avx2(token);
+            return token.widen().map_or(Self::Avx2(token), Self::Avx512);
         }
         #[cfg(target_arch = "aarch64")]
         return Self::Neon(Neon::new());
@@ -37,12 +41,30 @@ impl Isa {
         Self::Scalar
     }
 
+    /// `self` without AVX-512.
+    fn narrow(self) -> Self {
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        if let Self::Avx512(_) = self {
+            return Avx2::detect().map_or(Self::Scalar, Self::Avx2);
+        }
+        self
+    }
+
+    /// Whether this call may decode code-blocks in the AVX-512 lanes, which need a few
+    /// extensions more than the other sixteen-lane kernels.
+    #[cfg(target_arch = "x86_64")]
+    pub(crate) fn avx512() -> bool {
+        matches!(Self::current(), Self::Avx512(_)) && super::tier1::available()
+    }
+
     #[allow(dead_code)] // used by the fuzz targets and the tests
     fn name(self) -> &'static str {
         match self {
             Self::Scalar => "scalar",
             #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
             Self::Avx2(_) => "avx2",
+            #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+            Self::Avx512(_) => "avx512",
             #[cfg(target_arch = "aarch64")]
             Self::Neon(_) => "neon",
             #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
@@ -67,6 +89,7 @@ impl Isa {
             let best = Self::best();
             match std::env::var("LAMELLE_J2K_SIMD").ok().as_deref() {
                 Some("scalar") => Self::Scalar,
+                Some("avx2") => best.narrow(),
                 _ => best,
             }
         })
@@ -84,22 +107,26 @@ std::thread_local! {
 pub(crate) fn available() -> Vec<&'static str> {
     let best = Isa::best();
     let mut names = vec!["scalar"];
+    if best.narrow().name() != best.name() {
+        names.push(best.narrow().name());
+    }
     if best.name() != "scalar" {
         names.push(best.name());
     }
     names
 }
 
-/// For the fuzz targets: runs `run` with the instruction set `name` on this thread (the scalar
-/// code for a name the processor does not run).
-#[cfg(feature = "fuzzing")]
+/// For the fuzz targets and tests: runs `run` with the instruction set `name` on this thread
+/// (the scalar code for a name the processor does not run).
+#[cfg(any(test, feature = "fuzzing"))]
 pub(crate) fn with<T>(name: &str, run: impl FnOnce() -> T) -> T {
     let best = Isa::best();
-    OVERRIDE.set(Some(if best.name() == name {
-        best
-    } else {
-        Isa::Scalar
-    }));
+    OVERRIDE.set(Some(
+        [best, best.narrow()]
+            .into_iter()
+            .find(|isa| isa.name() == name)
+            .unwrap_or(Isa::Scalar),
+    ));
     let result = run();
     OVERRIDE.set(None);
     result

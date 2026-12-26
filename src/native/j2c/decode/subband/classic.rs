@@ -13,6 +13,7 @@ use super::{
     should_decode_classic_sub_band_in_parallel, stored_placement, tier1_code_blocks,
 };
 use crate::native::backend::{j2k_code_block_reconstruction, j2k_sub_band_reconstruction};
+use crate::native::j2c::bitplane::{Coefficient, MidpointReconstructor};
 use crate::native::j2c::build::CodeBlockCoding;
 
 use crate::native::{J2kCodeBlockSegment, J2kCodeBlockStyle, J2kSubBandType};
@@ -233,10 +234,11 @@ pub(super) fn decode_sub_band_classic_blocks(
         .clone()
         .map(|idx| &storage.precincts[idx])
     {
-        for code_block in tier1_code_blocks(
+        let (first, blocks) = tier1_code_blocks(
             &storage.code_blocks[precinct.code_blocks.clone()],
             storage.tier1_band,
-        ) {
+        );
+        for (index, code_block) in (precinct.code_blocks.start + first..).zip(blocks) {
             if code_block.coding != Some(CodeBlockCoding::Classic) {
                 continue;
             }
@@ -248,6 +250,34 @@ pub(super) fn decode_sub_band_classic_blocks(
             tile_ctx.debug_counters.decoded_code_blocks += 1;
             let placement = stored_placement(code_block, sub_band);
             let output_stride = sub_band.storage_rect.width() as usize;
+
+            if let Some(decoded) = tile_ctx.tier1_lanes.block(index) {
+                let midpoint = MidpointReconstructor::new(
+                    decoded.bitplanes,
+                    code_block.number_of_coding_passes,
+                    component_info.roi_shift,
+                );
+                placement.store_rows(
+                    decoded.rows(),
+                    &mut storage.coefficients[sub_band.coefficients.clone()],
+                    output_stride,
+                    |values, out_row| {
+                        for (values, out) in values.chunks(64).zip(out_row.chunks_mut(64)) {
+                            let mut row = [Coefficient::default(); 64];
+                            for (coefficient, &value) in row.iter_mut().zip(values) {
+                                *coefficient = Coefficient::from_sign_magnitude(value);
+                            }
+                            midpoint.reconstruct_row(
+                                &row[..values.len()],
+                                out,
+                                dequantization_step,
+                                irreversible_midpoint,
+                            );
+                        }
+                    },
+                )?;
+                continue;
+            }
 
             bitplane::decode(
                 code_block,

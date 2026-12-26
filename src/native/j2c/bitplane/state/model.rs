@@ -47,6 +47,12 @@ impl Coefficient {
         magnitude
     }
 
+    /// From the sign in bit 31 and the magnitude below, as the AVX-512 lanes write them.
+    pub(crate) fn from_sign_magnitude(value: u32) -> Self {
+        let value = u64::from(value);
+        Self((value & 0x7FFF_FFFF) | (value >> 31) << 63)
+    }
+
     /// Sign in bit 63, magnitude in bits 0-62.
     pub(crate) fn to_bits(self) -> u64 {
         self.0

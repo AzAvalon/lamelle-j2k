@@ -1,4 +1,4 @@
-//! The eight-lane `f32` vectors of each instruction set.
+//! The eight-lane `f32` vectors of each instruction set, and the sixteen-lane AVX-512 kernels.
 
 // In the backends, one `unsafe` block is one vector operation: the precondition of every call in
 // it is the same, that the processor has the instruction set, which the module's `cfg` (or the
@@ -6,6 +6,9 @@
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[allow(clippy::multiple_unsafe_ops_per_block)]
 mod avx2;
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[allow(clippy::multiple_unsafe_ops_per_block)]
+mod avx512;
 #[cfg(target_arch = "aarch64")]
 #[allow(clippy::multiple_unsafe_ops_per_block)]
 mod neon;

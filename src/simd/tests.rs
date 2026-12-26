@@ -176,6 +176,8 @@ fn vectors_give_the_scalar_values() {
         super::Isa::Scalar => check(ScalarSimd),
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         super::Isa::Avx2(token) => token.vectorize(|| check(token)),
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        super::Isa::Avx512(token) => token.vectorize(|| check(token)),
         #[cfg(target_arch = "aarch64")]
         super::Isa::Neon(token) => check(token),
         #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
@@ -215,6 +217,8 @@ fn ht_quad_pairs_give_the_reference_values() {
         super::Isa::Scalar => check_ht_quads(ScalarSimd),
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         super::Isa::Avx2(token) => token.vectorize(|| check_ht_quads(token)),
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        super::Isa::Avx512(token) => token.vectorize(|| check_ht_quads(token)),
         #[cfg(target_arch = "aarch64")]
         super::Isa::Neon(token) => check_ht_quads(token),
         #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
@@ -252,6 +256,8 @@ fn dequantization_gives_the_reference_values() {
         super::Isa::Scalar => check_dequantize(ScalarSimd),
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         super::Isa::Avx2(token) => token.vectorize(|| check_dequantize(token)),
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        super::Isa::Avx512(token) => token.vectorize(|| check_dequantize(token)),
         #[cfg(target_arch = "aarch64")]
         super::Isa::Neon(token) => check_dequantize(token),
         #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
@@ -304,6 +310,8 @@ fn dequantizing_quad_pairs_give_the_reference_values() {
         super::Isa::Scalar => check_ht_quads_f32(ScalarSimd),
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         super::Isa::Avx2(token) => token.vectorize(|| check_ht_quads_f32(token)),
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        super::Isa::Avx512(token) => token.vectorize(|| check_ht_quads_f32(token)),
         #[cfg(target_arch = "aarch64")]
         super::Isa::Neon(token) => check_ht_quads_f32(token),
         #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
@@ -340,6 +348,8 @@ fn ycbcr_store_gives_the_scalar_bytes_everywhere() {
         super::Isa::Scalar => check_ycbcr_everywhere(ScalarSimd),
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         super::Isa::Avx2(token) => token.vectorize(|| check_ycbcr_everywhere(token)),
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        super::Isa::Avx512(token) => token.vectorize(|| check_ycbcr_everywhere(token)),
         #[cfg(target_arch = "aarch64")]
         super::Isa::Neon(token) => check_ycbcr_everywhere(token),
         #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
@@ -402,9 +412,155 @@ fn mul_add_is_fused() {
         super::Isa::Scalar => check_mul_add_bits(ScalarSimd),
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         super::Isa::Avx2(token) => token.vectorize(|| check_mul_add_bits(token)),
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        super::Isa::Avx512(token) => token.vectorize(|| check_mul_add_bits(token)),
         #[cfg(target_arch = "aarch64")]
         super::Isa::Neon(token) => check_mul_add_bits(token),
         #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
         super::Isa::Simd128(token) => check_mul_add_bits(token),
+    }
+}
+
+/// The sixteen-lane kernels against scalar code on rows of every length around their vectors.
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+mod wide {
+    use alloc::vec::Vec;
+
+    use super::values;
+    use crate::math::dwt;
+    use crate::native::math::{ScalarSimd, Simd};
+    use crate::simd::vector::Avx2;
+
+    fn finite(count: usize, from: usize) -> Vec<f32> {
+        let values: Vec<f32> = values()
+            .into_iter()
+            .filter(|value| value.abs() < 1e6)
+            .collect();
+        (0..count)
+            .map(|i| values[(from + 7 * i) % values.len()] * 100.0)
+            .collect()
+    }
+
+    /// A row that starts low-pass, lifted in place over its symmetric extension.
+    fn synthesize<const REVERSIBLE: bool>(low: &[f32], high: &[f32], high_pass: f32) -> Vec<f32> {
+        let len = low.len() + high.len();
+        let mut row: Vec<f32> = (0..len)
+            .map(|i| {
+                let value = if i % 2 == 0 { low[i / 2] } else { high[i / 2] };
+                let scale = if i % 2 == 0 {
+                    dwt::DWT97_KAPPA_F32
+                } else {
+                    high_pass
+                };
+                if REVERSIBLE { value } else { value * scale }
+            })
+            .collect();
+        let steps = [
+            dwt::IDWT97_NEG_DELTA_F32,
+            dwt::IDWT97_NEG_GAMMA_F32,
+            dwt::IDWT97_NEG_BETA_F32,
+            dwt::IDWT97_NEG_ALPHA_F32,
+        ];
+        for (step, coefficient) in
+            steps
+                .into_iter()
+                .enumerate()
+                .take(if REVERSIBLE { 2 } else { 4 })
+        {
+            for i in (step % 2..len).step_by(2) {
+                let left = row[if i == 0 { 1 } else { i - 1 }];
+                let right = row[if i + 1 == len { len - 2 } else { i + 1 }];
+                row[i] = if !REVERSIBLE {
+                    (left + right).mul_add(coefficient, row[i])
+                } else if step == 0 {
+                    row[i] - ((left + right) * 0.25 + 0.5).floor()
+                } else {
+                    row[i] + ((left + right) * 0.5).floor()
+                };
+            }
+        }
+        row
+    }
+
+    fn check_rows<const REVERSIBLE: bool>(simd: Avx2<true>) {
+        for len in 32..300 {
+            let mut low = finite(len - len / 2, len);
+            let mut high = finite(len / 2, 3 * len + 1);
+            if REVERSIBLE {
+                low.iter_mut().for_each(|value| *value = value.trunc());
+                high.iter_mut().for_each(|value| *value = value.trunc());
+            }
+            let scale = if REVERSIBLE { 1.0 } else { 0.75 };
+            let expected: Vec<u32> = synthesize::<REVERSIBLE>(&low, &high, 1.625)
+                .into_iter()
+                .map(|value| (value * scale).to_bits())
+                .collect();
+            // Whole, and from the second block of pairs on.
+            for first in [0, 32] {
+                if first >= len {
+                    continue;
+                }
+                let mut row = alloc::vec![0.0; len - first];
+                assert!(
+                    simd.wide_synthesize_row::<REVERSIBLE>(
+                        &low, &high, &mut row, first, 1.625, scale
+                    )
+                );
+                let row: Vec<u32> = row.into_iter().map(f32::to_bits).collect();
+                assert!(row == expected[first..], "length {len} from {first}");
+            }
+        }
+    }
+
+    /// The scalar pack of eight-pixel blocks, the last one padded, cut to the planes' length.
+    fn packed<const YCBCR: bool>(planes: [&[f32]; 3]) -> Vec<u8> {
+        let len = planes[0].len();
+        let mut out = Vec::new();
+        for at in (0..len).step_by(8) {
+            let block = planes.map(|plane| {
+                let mut lanes = [0.0; 8];
+                let count = (len - at).min(8);
+                lanes[..count].copy_from_slice(&plane[at..][..count]);
+                lanes
+            });
+            let mut bytes = [0; 24];
+            if YCBCR {
+                ScalarSimd.store_ycbcr_rgb8(block, &mut bytes);
+            } else {
+                ScalarSimd.store_rgb8(block, &mut bytes);
+            }
+            out.extend_from_slice(&bytes);
+        }
+        out.truncate(3 * len);
+        out
+    }
+
+    fn check_packs(simd: Avx2<true>) {
+        let samples = values();
+        for len in (0..100).chain([samples.len()]) {
+            let planes = [0, 5, 11].map(|from| {
+                (0..len)
+                    .map(|i| samples[(from + i) % samples.len()])
+                    .collect::<Vec<f32>>()
+            });
+            let [r, g, b] = &planes;
+            let mut out = alloc::vec![7_u8; 3 * len];
+            assert!(simd.wide_pack_rgb8::<false>([r, g, b], &mut out));
+            assert!(out == packed::<false>([r, g, b]), "pack of {len}");
+            assert!(simd.wide_pack_rgb8::<true>([r, g, b], &mut out));
+            assert!(out == packed::<true>([r, g, b]), "YCbCr pack of {len}");
+        }
+    }
+
+    #[test]
+    fn sixteen_lane_kernels_match_the_scalar_code() {
+        let Some(simd) = Avx2::detect().and_then(Avx2::widen) else {
+            return;
+        };
+        simd.vectorize(|| {
+            check_rows::<false>(simd);
+            check_rows::<true>(simd);
+            check_packs(simd);
+        });
     }
 }
