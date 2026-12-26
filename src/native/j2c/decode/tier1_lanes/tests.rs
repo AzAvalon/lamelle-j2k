@@ -5,7 +5,7 @@
 
 use alloc::vec::Vec;
 
-use super::lanes::BLOCKS;
+use super::lanes::{BLOCKS, CHARGED};
 use crate::native::J2kCodeBlockSegment;
 use crate::native::j2c::bitplane::{BitPlaneDecodeContext, decode_code_block_segments_validated};
 use crate::native::j2c::build::SubBandType;
@@ -270,6 +270,26 @@ fn decode(
         let decoded = decoder.decode_into(data, reduce, &mut out, stride)?;
         Ok((decoded, out))
     })
+}
+
+/// An image of one colour has code-blocks enough for the lanes, but none with a pass to decode:
+/// the list that was made to find that out is charged all the same.
+#[test]
+fn a_tile_without_enough_blocks_is_charged_for_the_list() {
+    use j2k::{J2kLosslessEncodeOptions, J2kLosslessSamples, encode_j2k_lossless};
+    if !available() {
+        return;
+    }
+    let pixels = alloc::vec![128; 512 * 384];
+    let samples = J2kLosslessSamples::new(&pixels, 512, 384, 1, 8, false).unwrap();
+    let data = encode_j2k_lossless(samples, &J2kLosslessEncodeOptions::default())
+        .unwrap()
+        .codestream;
+    BLOCKS.set(0);
+    CHARGED.set(0);
+    assert!(decode(&mut Decoder::new(), "avx512", &data, 0).is_ok());
+    assert_eq!(BLOCKS.get(), 0);
+    assert!(CHARGED.get() > 0);
 }
 
 /// Blocks whose passes are spread over several layers: the lanes join their bytes.
