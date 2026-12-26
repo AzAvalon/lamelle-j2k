@@ -6,11 +6,13 @@ use core::arch::x86::*;
 #[cfg(target_arch = "x86_64")]
 use core::arch::x86_64::*;
 
+#[cfg(feature = "avx512")]
 use super::avx512;
 use crate::native::math::{DequantParams, HtQuadPair, HtQuadPairF32, Simd, ht_window16};
 
-/// With `WIDE`, also the proof of the AVX-512 extensions of [`Avx2::widen`]: the eight-lane
-/// operations are the same, compiled with them, and the sixteen-lane kernels run.
+/// With `WIDE` (made with the feature `avx512` only), also the proof of the AVX-512 extensions of
+/// `Avx2::widen`: the eight-lane operations are the same, compiled with them, and the
+/// sixteen-lane kernels run.
 #[derive(Clone, Copy)]
 pub(crate) struct Avx2<const WIDE: bool = false>(());
 
@@ -22,6 +24,7 @@ impl Avx2 {
 
     /// The AVX-512 form, on processors with F, BW, DQ, VL, VBMI and VBMI2 (Ice Lake, Zen 4 and
     /// later, which leaves out those that lower their clock the most).
+    #[cfg(feature = "avx512")]
     pub(crate) fn widen(self) -> Option<Avx2<true>> {
         (std::is_x86_feature_detected!("avx512f")
             && std::is_x86_feature_detected!("avx512bw")
@@ -42,19 +45,20 @@ impl<const WIDE: bool> Avx2<WIDE> {
         fn with_avx2<R>(run: impl FnOnce() -> R) -> R {
             run()
         }
+        #[cfg(feature = "avx512")]
         #[target_feature(
             enable = "avx2,fma,avx512f,avx512bw,avx512dq,avx512vl,avx512vbmi,avx512vbmi2"
         )]
         fn with_avx512<R>(run: impl FnOnce() -> R) -> R {
             run()
         }
+        #[cfg(feature = "avx512")]
         if WIDE {
             // SAFETY: an `Avx2<true>` exists only on a processor with these (`widen`).
-            unsafe { with_avx512(run) }
-        } else {
-            // SAFETY: an `Avx2` exists only on a processor with AVX2 and FMA (`detect`).
-            unsafe { with_avx2(run) }
+            return unsafe { with_avx512(run) };
         }
+        // SAFETY: an `Avx2` exists only on a processor with AVX2 and FMA (`detect`).
+        unsafe { with_avx2(run) }
     }
 }
 
@@ -111,8 +115,10 @@ fn store_bytes([r, g, b]: [__m256i; 3], out: &mut [u8; 24]) {
 )]
 impl<const WIDE: bool> Simd for Avx2<WIDE> {
     type F = __m256;
+    #[cfg(feature = "avx512")]
     const WIDE: bool = WIDE;
 
+    #[cfg(feature = "avx512")]
     #[inline(always)]
     fn wide_synthesize_row<const REVERSIBLE: bool>(
         self,
@@ -140,6 +146,7 @@ impl<const WIDE: bool> Simd for Avx2<WIDE> {
         true
     }
 
+    #[cfg(feature = "avx512")]
     #[inline(always)]
     fn wide_lift_window<const REVERSIBLE: bool, const ROWS: usize>(
         self,
@@ -152,6 +159,7 @@ impl<const WIDE: bool> Simd for Avx2<WIDE> {
         WIDE
     }
 
+    #[cfg(feature = "avx512")]
     #[inline(always)]
     fn wide_pack_rgb8<const YCBCR: bool>(self, planes: [&[f32]; 3], out: &mut [u8]) -> bool {
         if WIDE {
@@ -161,6 +169,7 @@ impl<const WIDE: bool> Simd for Avx2<WIDE> {
         WIDE
     }
 
+    #[cfg(feature = "avx512")]
     #[inline(always)]
     fn wide_ict_rgb8<const CENTERED: bool, const YCBCR: bool>(
         self,

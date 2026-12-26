@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! The code-blocks of a tile that the AVX-512 lanes of `crate::simd::tier1` decode together,
-//! before the sub-bands are decoded one code-block at a time. Only blocks that the scalar
+//! The code-blocks of a tile that the AVX-512 lanes of `crate::simd::tier1` (feature `avx512`)
+//! decode together, before the sub-bands are decoded one code-block at a time. Only blocks that the scalar
 //! Tier-1 would decode without an error, in the plain code-block style, go to the lanes; the
 //! rest, and every block when the lanes are not worth it or their memory does not fit, stay
 //! with the scalar passes.
 
-#[cfg(all(feature = "simd", target_arch = "x86_64"))]
+#[cfg(all(feature = "avx512", target_arch = "x86_64"))]
 pub(crate) use lanes::{Tier1Lanes, decode_tile};
 
-#[cfg(not(all(feature = "simd", target_arch = "x86_64")))]
+#[cfg(not(all(feature = "avx512", target_arch = "x86_64")))]
 pub(crate) use none::{Tier1Lanes, decode_tile};
 
-#[cfg(all(test, feature = "simd", target_arch = "x86_64"))]
+#[cfg(all(test, feature = "avx512", target_arch = "x86_64"))]
 mod tests;
 
 /// One block the lanes decoded.
@@ -29,7 +29,7 @@ impl<'a> LaneBlock<'a> {
     }
 }
 
-#[cfg(all(feature = "simd", target_arch = "x86_64"))]
+#[cfg(all(feature = "avx512", target_arch = "x86_64"))]
 mod lanes {
     use alloc::boxed::Box;
     use alloc::vec::Vec;
@@ -370,13 +370,13 @@ mod lanes {
     }
 }
 
-#[cfg(not(all(feature = "simd", target_arch = "x86_64")))]
+#[cfg(not(all(feature = "avx512", target_arch = "x86_64")))]
 mod none {
     use super::LaneBlock;
     use crate::native::error::Result;
     use crate::native::j2c::decode::{DecompositionStorage, Header, Tile, TileDecodeContext};
 
-    /// No lanes on this target.
+    /// No lanes on this target, or without the feature.
     #[derive(Default)]
     pub(crate) struct Tier1Lanes {}
 

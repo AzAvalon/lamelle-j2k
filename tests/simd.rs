@@ -10,6 +10,14 @@ use common::{Lcg, fixtures};
 use lamelle_j2k::fuzzing::{instruction_sets, with_instruction_set};
 use lamelle_j2k::{Decoder, Region, read_header};
 
+/// AVX-512 is there with its feature only, whatever the processor has.
+#[test]
+fn avx512_needs_its_feature() {
+    if !cfg!(feature = "avx512") {
+        assert!(!instruction_sets().contains(&"avx512"));
+    }
+}
+
 #[test]
 fn every_instruction_set_gives_the_scalar_pixels() {
     let sets = instruction_sets();

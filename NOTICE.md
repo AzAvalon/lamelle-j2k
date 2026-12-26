@@ -23,8 +23,8 @@ the reference pixels of the tests. It is not part of what this package distribut
 - A decoder only: the encoder, the recoder, the GPU and accelerator back-ends, the profile
   module, the image inspection helpers, the JPEG-to-HTJ2K code, the thread pool (`rayon`), the ICC
   conversion (`moxcms`) and the batch APIs are removed.
-- The vector kernels are our own (`src/simd`: `core::arch`, AVX2 and NEON and `simd128`), instead
-  of `fearless_simd`, with the same pixels as the scalar code on every instruction set.
+- The vector kernels are our own (`src/simd`: `core::arch`, AVX2 and NEON and `simd128`, and
+  AVX-512 with the feature `avx512`), instead of `fearless_simd`, with the same pixels as the scalar code on every instruction set.
 - Working memory owned by one `Decoder` and reused from tile to tile, instead of allocated for
   each decode. What it keeps is bounded, and a decoder that decoded another image gives the same
   pixels as a new one.
