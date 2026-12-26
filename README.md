@@ -77,7 +77,7 @@ decode one image then another, the first hostile or cut short, and compare.
 | Feature | What it adds |
 |---|---|
 | `simd` (default) | The vector kernels: AVX2 on x86-64 (chosen at run time), NEON on aarch64, `simd128` on WebAssembly. The environment variable `LAMELLE_J2K_SIMD` caps them: `scalar` runs none, and so does an x86 level below AVX2 (`sse2`, `sse4.1`, `avx`), which has no kernels; `avx2` leaves AVX-512 out; any other value is ignored. This is the only code with `unsafe`: without the feature, the crate forbids `unsafe` and gives the same pixels, more slowly. |
-| `avx512` | AVX-512 kernels on x86-64, off by default: sixteen lanes in the wavelet, colour and pack kernels, and the classic code-blocks of a tile decoded sixteen at a time. The processor is still checked at run time: one without AVX-512 runs the AVX2 kernels. The pixels are the same. |
+| `avx512` | AVX-512 kernels on x86-64, for the processors that have it (Ice Lake, Zen 4 and later), off by default: sixteen lanes in the wavelet, colour and pack kernels, and the classic code-blocks of a tile decoded sixteen at a time. The pixels are the same. On an Intel Xeon 6975P-C, classic tiles decode 1.1 to 1.9 times as fast as with AVX2, and HTJ2K ones 4 to 16 % faster. The processor is still checked at run time: the others keep AVX2. |
 | `wasm-unfused` | WebAssembly only: multiply-adds round the product and the sum apart instead of computing the fused result in `f64`. The 9/7 decode runs about twice as fast in the browser; samples may differ from j2k's in the last place before rounding, so pixels may differ by one. Other targets ignore it. |
 | `fuzzing` | The entry points of the fuzz targets. They are not part of the API. |
 
