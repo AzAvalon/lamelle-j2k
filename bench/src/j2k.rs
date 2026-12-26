@@ -13,20 +13,25 @@ pub fn lib(id: &str) -> &str {
     id.split('@').next().unwrap_or(id)
 }
 
-/// The decoders: id and the `LAMELLE_J2K_SIMD` cap of the child that times it. The `ycbcr-*`
-/// ones run only when `--decoders` names them. On WebAssembly (where the bench binary is only an
+/// Runs only where `--decoders` names it: AVX-512, on a processor that has it.
+#[cfg(not(target_family = "wasm"))]
+pub const AVX512: &str = "lamelle-j2k-avx512";
+
+/// The decoders: id and the `LAMELLE_J2K_SIMD` cap of the child that times it (`avx2`: none but
+/// on x86). [`AVX512`] and the `ycbcr-*` ones run only when `--decoders` names them. On WebAssembly (where the bench binary is only an
 /// external decoder) there is neither OpenJPEG, which is C, nor the `ycbcr-*` ones.
 #[cfg(not(target_family = "wasm"))]
-pub const DECODERS: [(&str, Option<&str>); 8] = [
-    ("lamelle-j2k", None),
+pub const DECODERS: [(&str, Option<&str>); 9] = [
+    ("lamelle-j2k", Some("avx2")),
+    (AVX512, None),
     ("lamelle-j2k-scalar", Some("scalar")),
     ("j2k", None),
     ("petunia-jpeg2000", None),
     ("openjpeg", None),
     // lamelle today: lamelle-j2k's 8-bit decode, then lamelle's pass with OpenSlide's tables
-    ("ycbcr-lamelle-today", None),
+    ("ycbcr-lamelle-today", Some("avx2")),
     // lamelle-j2k's ColorConversion::YcbcrToRgb, fused into its RGB8 pack
-    ("ycbcr-lamelle-fused", None),
+    ("ycbcr-lamelle-fused", Some("avx2")),
     // j2k 0.15, then lamelle's pass
     ("ycbcr-j2k", None),
 ];
@@ -66,7 +71,7 @@ pub trait Decode {
 /// An unknown id.
 pub fn decoder(id: &str) -> Result<Box<dyn Decode>, Error> {
     Ok(match lib(id) {
-        "lamelle-j2k" | "lamelle-j2k-scalar" => {
+        "lamelle-j2k" | "lamelle-j2k-avx512" | "lamelle-j2k-scalar" => {
             Box::new(Lamelle(lamelle_j2k::Decoder::new(), Vec::new()))
         }
         #[cfg(not(target_family = "wasm"))]

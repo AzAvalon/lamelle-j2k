@@ -14,6 +14,10 @@ Each measurement is a child process pinned by the caller (`taskset`), two warm-u
 decoder once, in rotating order, and the median of the rounds is reported. Before timing, each
 decoder's samples are compared with j2k's: lamelle-j2k must be identical.
 
+The row `lamelle-j2k` runs AVX2 at best on x86-64 (`LAMELLE_J2K_SIMD=avx2`), as the crate does
+without its feature `avx512`, and `lamelle-j2k-scalar` the scalar code. `--decoders
+lamelle-j2k-avx512` times the AVX-512 kernels; on a processor without AVX-512 it measures AVX2.
+
 `results/aws/` holds the cells of the runs on AWS EC2 m6a.2xlarge (AMD EPYC 7R13) and m7g.2xlarge
 (Graviton3).
 
