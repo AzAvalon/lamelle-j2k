@@ -564,3 +564,19 @@ mod wide {
         });
     }
 }
+
+/// `LAMELLE_J2K_SIMD` never raises the level: a name below AVX2 has no kernels.
+#[test]
+fn a_cap_never_raises_the_level() {
+    let best = super::Isa::best();
+    let capped = |name| best.capped(name).name();
+    assert_eq!(capped("scalar"), "scalar");
+    for lower in ["sse", "sse2", "sse3", "ssse3", "sse4.1", "sse4.2", "avx"] {
+        let x86 = cfg!(any(target_arch = "x86", target_arch = "x86_64"));
+        assert_eq!(capped(lower), if x86 { "scalar" } else { best.name() });
+    }
+    assert!(capped("avx2") != "avx512");
+    for ignored in ["", "avx512", "AVX2", "sse5"] {
+        assert_eq!(capped(ignored), best.name());
+    }
+}

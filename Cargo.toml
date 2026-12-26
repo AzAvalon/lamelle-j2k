@@ -29,7 +29,7 @@ include = ["/src/**/*.rs", "/README.md", "/LICENSE-APACHE", "/LICENSE-MIT", "/NO
 workspace = true
 
 [features]
-# Vector kernels (SSE2, AVX2, NEON, WebAssembly SIMD), the only code with `unsafe`. On by default:
+# Vector kernels (AVX2, NEON, WebAssembly SIMD), the only code with `unsafe`. On by default:
 # it changes no output, only the speed. Without it, the crate has no unsafe code at all.
 simd = []
 # Adds AVX-512 to the vector kernels on x86-64: sixteen lanes in the wavelet, colour and pack
