@@ -216,7 +216,9 @@ pub(super) fn decode_sub_band_ht_blocks(
         for code_block in tier1_code_blocks(
             &storage.code_blocks[precinct.code_blocks.clone()],
             storage.tier1_band,
-        ) {
+        )
+        .1
+        {
             if code_block.coding != Some(CodeBlockCoding::HighThroughput) {
                 continue;
             }

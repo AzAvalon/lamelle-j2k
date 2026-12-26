@@ -13,6 +13,8 @@ mod schedule;
 mod state;
 
 pub(crate) use facade::{decode, decode_code_block_segments_validated};
+pub(crate) use reconstruction::MidpointReconstructor;
 pub(crate) use state::{
-    BITPLANE_BIT_SIZE, BitPlaneDecodeBuffers, BitPlaneDecodeContext, classic_decode_workspace_bytes,
+    BITPLANE_BIT_SIZE, BitPlaneDecodeBuffers, BitPlaneDecodeContext, Coefficient,
+    classic_decode_workspace_bytes,
 };
