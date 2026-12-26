@@ -176,7 +176,7 @@ fn vectors_give_the_scalar_values() {
         super::Isa::Scalar => check(ScalarSimd),
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         super::Isa::Avx2(token) => token.vectorize(|| check(token)),
-        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        #[cfg(all(feature = "avx512", any(target_arch = "x86", target_arch = "x86_64")))]
         super::Isa::Avx512(token) => token.vectorize(|| check(token)),
         #[cfg(target_arch = "aarch64")]
         super::Isa::Neon(token) => check(token),
@@ -217,7 +217,7 @@ fn ht_quad_pairs_give_the_reference_values() {
         super::Isa::Scalar => check_ht_quads(ScalarSimd),
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         super::Isa::Avx2(token) => token.vectorize(|| check_ht_quads(token)),
-        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        #[cfg(all(feature = "avx512", any(target_arch = "x86", target_arch = "x86_64")))]
         super::Isa::Avx512(token) => token.vectorize(|| check_ht_quads(token)),
         #[cfg(target_arch = "aarch64")]
         super::Isa::Neon(token) => check_ht_quads(token),
@@ -256,7 +256,7 @@ fn dequantization_gives_the_reference_values() {
         super::Isa::Scalar => check_dequantize(ScalarSimd),
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         super::Isa::Avx2(token) => token.vectorize(|| check_dequantize(token)),
-        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        #[cfg(all(feature = "avx512", any(target_arch = "x86", target_arch = "x86_64")))]
         super::Isa::Avx512(token) => token.vectorize(|| check_dequantize(token)),
         #[cfg(target_arch = "aarch64")]
         super::Isa::Neon(token) => check_dequantize(token),
@@ -310,7 +310,7 @@ fn dequantizing_quad_pairs_give_the_reference_values() {
         super::Isa::Scalar => check_ht_quads_f32(ScalarSimd),
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         super::Isa::Avx2(token) => token.vectorize(|| check_ht_quads_f32(token)),
-        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        #[cfg(all(feature = "avx512", any(target_arch = "x86", target_arch = "x86_64")))]
         super::Isa::Avx512(token) => token.vectorize(|| check_ht_quads_f32(token)),
         #[cfg(target_arch = "aarch64")]
         super::Isa::Neon(token) => check_ht_quads_f32(token),
@@ -348,7 +348,7 @@ fn ycbcr_store_gives_the_scalar_bytes_everywhere() {
         super::Isa::Scalar => check_ycbcr_everywhere(ScalarSimd),
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         super::Isa::Avx2(token) => token.vectorize(|| check_ycbcr_everywhere(token)),
-        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        #[cfg(all(feature = "avx512", any(target_arch = "x86", target_arch = "x86_64")))]
         super::Isa::Avx512(token) => token.vectorize(|| check_ycbcr_everywhere(token)),
         #[cfg(target_arch = "aarch64")]
         super::Isa::Neon(token) => check_ycbcr_everywhere(token),
@@ -412,7 +412,7 @@ fn mul_add_is_fused() {
         super::Isa::Scalar => check_mul_add_bits(ScalarSimd),
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         super::Isa::Avx2(token) => token.vectorize(|| check_mul_add_bits(token)),
-        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        #[cfg(all(feature = "avx512", any(target_arch = "x86", target_arch = "x86_64")))]
         super::Isa::Avx512(token) => token.vectorize(|| check_mul_add_bits(token)),
         #[cfg(target_arch = "aarch64")]
         super::Isa::Neon(token) => check_mul_add_bits(token),
@@ -422,7 +422,7 @@ fn mul_add_is_fused() {
 }
 
 /// The sixteen-lane kernels against scalar code on rows of every length around their vectors.
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[cfg(all(feature = "avx512", any(target_arch = "x86", target_arch = "x86_64")))]
 mod wide {
     use alloc::vec::Vec;
 

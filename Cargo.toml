@@ -32,6 +32,11 @@ workspace = true
 # Vector kernels (SSE2, AVX2, NEON, WebAssembly SIMD), the only code with `unsafe`. On by default:
 # it changes no output, only the speed. Without it, the crate has no unsafe code at all.
 simd = []
+# Adds AVX-512 to the vector kernels on x86-64: sixteen lanes in the wavelet, colour and pack
+# kernels, and the classic code-blocks of a tile decoded sixteen at a time. The processor is still
+# checked at run time, and one without AVX-512 runs the AVX2 kernels. Same pixels. Without the
+# feature, no AVX-512 code is compiled in.
+avx512 = ["simd"]
 # WebAssembly only: multiply-adds are rounded twice (a product, then a sum) instead of the exact
 # fused result computed in `f64`. The 9/7 wavelet and colour transforms run several times faster,
 # and their samples may differ from j2k's by a unit in the last place before rounding to the

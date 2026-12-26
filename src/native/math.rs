@@ -543,7 +543,7 @@ mod inner {
                         $body
                     },
                 ),
-                #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+                #[cfg(all(feature = "avx512", any(target_arch = "x86", target_arch = "x86_64")))]
                 $crate::simd::Isa::Avx512(token) => token.vectorize(
                     #[inline(always)]
                     || {
