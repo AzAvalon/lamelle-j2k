@@ -6,6 +6,8 @@ use crate::native::error::Result;
 use crate::native::j2c::ComponentData;
 use crate::native::math::{Level, Simd, dispatch};
 use crate::native::native_bytes_per_sample;
+#[cfg(all(feature = "simd", any(target_arch = "x86", target_arch = "x86_64")))]
+use crate::simd::frame::align_frame;
 
 use super::Image;
 
@@ -264,6 +266,8 @@ fn extend_converted<const N: usize>(
     let _ = parallel;
 
     dispatch!(Level::new(), simd => {
+        #[cfg(all(feature = "simd", any(target_arch = "x86", target_arch = "x86_64")))]
+        align_frame();
         let mut staged = [[0_u8; N]; CHUNK];
         for chunk in samples.chunks(CHUNK) {
             let staged = &mut staged[..chunk.len()];
