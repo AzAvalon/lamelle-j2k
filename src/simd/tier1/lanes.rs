@@ -3,6 +3,12 @@
 //! columns is one bit a column in a `u32` a row, so a step loads no flags and stores no
 //! magnitudes: it only reads and writes the lane's context. Changing unit, pass or block is
 //! scalar code.
+//!
+//! A step costs the same however few lanes still have a block, so a batch whose last blocks
+//! outlast the others may cost more than in scalar code. Once its steps have cost more than the
+//! scalar code would have, with those last blocks started over, the lanes leave them: the batch
+//! then costs three times the scalar code at most, and a batch that keeps the lanes busy never
+//! gets there.
 
 use alloc::boxed::Box;
 use core::arch::x86_64::*;
@@ -12,6 +18,10 @@ use super::block::{Band, Batch, Block, COLUMNS, UNIT, Unit, Work};
 use crate::math::classic::{
     MQ_STATES, SIGN_CONTEXT_LOOKUP, ZERO_CTX_HH_LOOKUP, ZERO_CTX_LL_LH_LOOKUP,
 };
+
+/// What a step costs, in decisions of the scalar code: 5.0 to 5.8 for blocks of 64x64 on a
+/// Xeon 6975P-C.
+const STEP_COST: u64 = 6;
 
 pub(crate) fn available() -> bool {
     std::is_x86_feature_detected!("avx512f")
@@ -171,6 +181,8 @@ struct Group {
     registers: Registers,
     masks: Masks,
     work: [Work; 16],
+    /// Steps of this batch.
+    steps: u64,
 }
 
 impl Default for Group {
@@ -179,6 +191,7 @@ impl Default for Group {
             registers: Registers::default(),
             masks: Masks::default(),
             work: core::array::from_fn(|_| Work::default()),
+            steps: 0,
         }
     }
 }
@@ -220,7 +233,8 @@ impl Engine {
         lanes + size_of::<Tables>() + size_of::<Group>()
     }
 
-    /// Decodes every block of `batch` into its output. Returns false without touching it on a
+    /// Decodes the blocks of `batch` into its output, but for the last ones when they would keep
+    /// too few lanes busy: see [`Batch::coefficients`]. Returns false without touching it on a
     /// processor without the instructions, or when the batch has more tokens than they index.
     pub(crate) fn decode(&mut self, batch: &mut Batch) -> bool {
         if !available() || !Batch::fits(batch.tokens.len()) {
@@ -282,6 +296,9 @@ fn run(engine: &mut Engine, batch: &mut Batch) {
     let group: &mut Group = group;
     let mut next = 0;
     group.masks = Masks::default();
+    group.steps = 0;
+    // the decisions of all the lanes, and up to which step
+    let (mut decisions, mut counted) = (0, 0);
     for lane in 0..16 {
         group.park(lane);
     }
@@ -326,6 +343,16 @@ fn run(engine: &mut Engine, batch: &mut Batch) {
         );
         let mut need = group.masks.alive & _mm512_testn_epi32_mask(any, any);
         if need != 0 {
+            let lanes = u64::from(group.masks.alive.count_ones());
+            decisions += lanes * (group.steps - counted);
+            counted = group.steps;
+            // with more lanes, going on costs twice the scalar code at most
+            if next == blocks.len()
+                && 2 * lanes < STEP_COST
+                && STEP_COST * group.steps > decisions + group.unfinished()
+            {
+                break;
+            }
             while need != 0 {
                 let lane = need.trailing_zeros() as usize;
                 need &= need - 1;
@@ -336,6 +363,7 @@ fn run(engine: &mut Engine, batch: &mut Batch) {
             }
         }
         step(group, &t, tokens);
+        group.steps += 1;
     }
 }
 
@@ -351,6 +379,14 @@ struct Constants {
 }
 
 impl Group {
+    /// The decisions of the blocks that the lanes hold, so far.
+    fn unfinished(&self) -> u64 {
+        (0..16)
+            .filter(|lane| self.masks.alive >> lane & 1 != 0)
+            .map(|lane| self.steps - self.work[lane].since)
+            .sum()
+    }
+
     /// A lane with no block: it steps along, changing nothing that is read.
     fn park(&mut self, lane: usize) {
         let r = &mut self.registers;
@@ -397,6 +433,7 @@ impl Group {
             r.ones[q].0[lane] = 0;
         }
         self.work[lane].start(index, block);
+        self.work[lane].since = self.steps;
         let bit = 1u16 << lane;
         let m = &mut self.masks;
         m.alive |= bit;
@@ -419,7 +456,7 @@ impl Group {
     #[target_feature(
         enable = "avx512f,avx512bw,avx512dq,avx512vl,avx512cd,avx512vbmi,avx512vbmi2,bmi1,bmi2,lzcnt,popcnt"
     )]
-    fn advance(&mut self, lane: usize, blocks: &[Block], output: &mut [u32], next: &mut usize) {
+    fn advance(&mut self, lane: usize, blocks: &mut [Block], output: &mut [u32], next: &mut usize) {
         loop {
             let block = &blocks[self.work[lane].block];
             let work = &mut self.work[lane];
@@ -439,6 +476,7 @@ impl Group {
                         work.pass += 1;
                         if work.pass == block.passes {
                             work.finish(block, output);
+                            blocks[work.block].decoded = true;
                             if *next < blocks.len() {
                                 self.start(lane, *next, &blocks[*next]);
                                 *next += 1;
