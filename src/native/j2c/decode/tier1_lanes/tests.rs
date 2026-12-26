@@ -156,6 +156,7 @@ fn the_lanes_give_the_scalar_coefficients() {
     let mut engine = Engine::new();
     let mut batch = Batch::default();
     let mut context = BitPlaneDecodeContext::default();
+    let (mut decoded, mut left) = (0, 0);
     for round in 0..300 {
         // from fewer blocks than lanes to several turns of each lane
         let jobs: Vec<Job> = (0..1 + random.below(50))
@@ -179,8 +180,13 @@ fn the_lanes_give_the_scalar_coefficients() {
         }
         assert!(engine.decode(&mut batch));
         for (index, job) in jobs.iter().enumerate() {
+            let Some(coefficients) = batch.coefficients(index) else {
+                left += 1;
+                continue;
+            };
+            decoded += 1;
             assert!(
-                batch.coefficients(index) == job.scalar(&mut context),
+                coefficients == job.scalar(&mut context),
                 "round {round}, block {index}: {}x{}, {} bytes, {} passes of {} bit-planes, {:?}",
                 job.width,
                 job.height,
@@ -191,6 +197,37 @@ fn the_lanes_give_the_scalar_coefficients() {
             );
         }
     }
+    assert!(decoded > 10 * left, "{decoded} decoded, {left} left");
+}
+
+/// As many bytes in each block, but one sample in eleven of them and 64x64 in the last, which
+/// would be alone in the lanes nearly from its first decision to its last.
+#[test]
+fn a_block_that_outlasts_the_others_is_left() {
+    if !available() {
+        return;
+    }
+    let mut random = Random(3);
+    let data: Vec<u8> = (0..4096)
+        .map(|_| random.next().to_le_bytes()[0] & 0x7F)
+        .collect();
+    let mut engine = Engine::new();
+    let mut batch = Batch::default();
+    for _ in 0..11 {
+        batch.push(&data, 1, 1, 10, 28, Band::LowLow);
+    }
+    batch.push(&data, 64, 64, 10, 28, Band::LowLow);
+    assert!(engine.decode(&mut batch));
+    assert!((0..11).all(|block| batch.coefficients(block).is_some()));
+    assert!(batch.coefficients(11).is_none());
+
+    // sixteen of them keep every lane busy
+    batch.clear();
+    for _ in 0..16 {
+        batch.push(&data, 64, 64, 10, 28, Band::LowLow);
+    }
+    assert!(engine.decode(&mut batch));
+    assert!((0..16).all(|block| batch.coefficients(block).is_some()));
 }
 
 /// A 512x384 colour image, enough code-blocks for the lanes.

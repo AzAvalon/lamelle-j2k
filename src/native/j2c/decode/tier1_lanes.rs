@@ -139,7 +139,7 @@ mod lanes {
             Some(LaneBlock {
                 bitplanes,
                 width: width as usize,
-                values: self.batch.coefficients(at as usize),
+                values: self.batch.coefficients(at as usize)?,
             })
         }
 

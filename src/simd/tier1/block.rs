@@ -36,6 +36,8 @@ pub(super) struct Block {
     pub(super) token: u32,
     /// Coefficients of the block in [`Batch::output`].
     pub(super) output: usize,
+    /// The lanes finished it.
+    pub(super) decoded: bool,
 }
 
 /// A token is one BYTEIN: what it adds to C when no read-ahead bit is left (bits 8 up), the
@@ -113,6 +115,7 @@ impl Batch {
             ct,
             token: first as u32 + ((init >> 4) & 1),
             output,
+            decoded: false,
         });
     }
 
@@ -158,9 +161,11 @@ impl Batch {
         )
     }
 
-    pub(crate) fn coefficients(&self, block: usize) -> &[u32] {
+    /// The coefficients of a block, if the lanes finished it.
+    pub(crate) fn coefficients(&self, block: usize) -> Option<&[u32]> {
         let block = &self.blocks[block];
-        &self.output[block.output..][..(block.width * block.height) as usize]
+        let len = (block.width * block.height) as usize;
+        block.decoded.then(|| &self.output[block.output..][..len])
     }
 }
 
@@ -191,6 +196,8 @@ pub(super) struct Work {
     pub(super) pass: u8,
     /// The registers hold the unit.
     pub(super) loaded: bool,
+    /// The step at which the lane took the block.
+    pub(super) since: u64,
 }
 
 impl Work {
