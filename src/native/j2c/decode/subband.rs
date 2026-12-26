@@ -195,13 +195,14 @@ pub(super) fn stored_placement(code_block: &CodeBlock, sub_band: &SubBand) -> Bl
 
 /// Code-blocks are built in row order within each precinct. A banded Tier-1
 /// decode visits only the row it is decoding; whole-window paths visit all.
-fn tier1_code_blocks(blocks: &[CodeBlock], band_y0: Option<u32>) -> &[CodeBlock] {
+/// The blocks to visit, and where the first is in `blocks`.
+fn tier1_code_blocks(blocks: &[CodeBlock], band_y0: Option<u32>) -> (usize, &[CodeBlock]) {
     let Some(band_y0) = band_y0 else {
-        return blocks;
+        return (0, blocks);
     };
     let start = blocks.partition_point(|block| block.rect.y0 < band_y0);
     let end = blocks.partition_point(|block| block.rect.y0 <= band_y0);
-    &blocks[start..end]
+    (start, &blocks[start..end])
 }
 
 pub(super) fn code_block_required_by_index(

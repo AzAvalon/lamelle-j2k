@@ -356,6 +356,8 @@ pub(crate) struct TileDecodeContext {
     pub(crate) bit_plane_decode_context: BitPlaneDecodeContext,
     /// Reusable buffers for decoding bitplanes.
     pub(crate) bit_plane_decode_buffers: BitPlaneDecodeBuffers,
+    /// The code-blocks of the current tile that the AVX-512 lanes decoded.
+    pub(crate) tier1_lanes: super::tier1_lanes::Tier1Lanes,
     /// A reusable context for decoding HTJ2K code blocks.
     pub(crate) ht_block_decode_context: HtBlockDecodeContext,
     /// Scratch an HTJ2K code-block that the sub-band stores only part of
@@ -457,6 +459,7 @@ impl TileDecodeContext {
         self.decomposition_owners = DecompositionOwners::default();
         self.bit_plane_decode_context = BitPlaneDecodeContext::default();
         self.bit_plane_decode_buffers = BitPlaneDecodeBuffers::default();
+        self.tier1_lanes = super::tier1_lanes::Tier1Lanes::default();
         self.ht_block_decode_context = HtBlockDecodeContext::default();
         self.ht_clipped_block_scratch = Vec::new();
     }
@@ -474,6 +477,7 @@ impl TileDecodeContext {
             .checked_add(buffer_bytes)
             .and_then(|bytes| bytes.checked_add(ht_bytes))
             .and_then(|bytes| bytes.checked_add(clipped_bytes))
+            .and_then(|bytes| bytes.checked_add(self.tier1_lanes.allocated_bytes()))
             .ok_or(ValidationError::ImageTooLarge.into())
     }
 

@@ -40,6 +40,7 @@ mod store;
 mod subband;
 mod subband_params;
 mod tier1;
+mod tier1_lanes;
 mod workspace;
 pub(crate) use self::allocation::DecodeAllocationBudget;
 use self::direct_plan::collect_classic_code_block_data;
@@ -828,6 +829,15 @@ fn decode_tile<'a>(
         .checked_sub(selection_bytes)
         .ok_or(ValidationError::ImageTooLarge)?;
     profile_timings.segment_us += profile::elapsed_us(stage_start);
+    // The code-blocks the AVX-512 lanes can decode, all at once; the passes below take them
+    // from there, and decode the others themselves.
+    let stage_start = profile::profile_now(profile_enabled);
+    if ht_decoder.is_none() {
+        tier1_lanes::decode_tile(tile, header, tile_ctx, storage)?;
+    } else {
+        tile_ctx.tier1_lanes.clear();
+    }
+    profile_timings.codeblock_us += profile::elapsed_us(stage_start);
     decode_components(
         tile,
         header,

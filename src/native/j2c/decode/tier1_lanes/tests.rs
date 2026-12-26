@@ -1,0 +1,274 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+//! The lanes against the scalar Tier-1, block by block, and whole decodes with and without
+//! them. On a processor without AVX-512, nothing is compared.
+
+use alloc::vec::Vec;
+
+use super::lanes::BLOCKS;
+use crate::native::J2kCodeBlockSegment;
+use crate::native::j2c::bitplane::{BitPlaneDecodeContext, decode_code_block_segments_validated};
+use crate::native::j2c::build::SubBandType;
+use crate::native::j2c::codestream::CodeBlockStyle;
+use crate::simd::tier1::{Band, Batch, Engine, available};
+use crate::simd::with_isa;
+use crate::{Decoded, Decoder, Error, Limits};
+
+/// SplitMix64.
+struct Random(u64);
+
+impl Random {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    fn below(&mut self, bound: usize) -> usize {
+        usize::try_from(self.next() % bound as u64).unwrap()
+    }
+
+    /// Bytes of one of the kinds that reach different paths: any, mostly ones (markers and
+    /// bytes after 0xFF), mostly zeros (long runs of the likely symbol), or none.
+    fn data(&mut self, most: usize) -> Vec<u8> {
+        let len = self.below(most + 1);
+        let kind = self.below(5);
+        (0..len)
+            .map(|_| {
+                let byte = self.next().to_le_bytes();
+                match kind {
+                    0 => byte[0],
+                    1 if byte[1] < 160 => 0xFF,
+                    1 => byte[0] | 0x80,
+                    2 if byte[1] < 230 => 0,
+                    3 if byte[1] < 128 => 0xFF,
+                    3 => byte[0] & 0x8F,
+                    _ => byte[0],
+                }
+            })
+            .collect()
+    }
+}
+
+struct Job {
+    data: Vec<u8>,
+    width: u32,
+    height: u32,
+    bitplanes: u8,
+    passes: u8,
+    sub_band: SubBandType,
+}
+
+impl Job {
+    fn random(random: &mut Random) -> Self {
+        let (width, height) = match random.below(8) {
+            0 => (1 + random.below(3), 1 + random.below(3)),
+            1 => (64, 64),
+            2 => (32, 32),
+            3 => [(1024, 4), (4, 1024), (128, 32), (31, 33), (61, 3), (3, 61)][random.below(6)],
+            _ => (1 + random.below(64), 1 + random.below(64)),
+        };
+        let most = match random.below(4) {
+            0 => 31,
+            1 => 2,
+            _ => 10,
+        };
+        let bitplanes = u8::try_from(1 + random.below(most)).unwrap();
+        let passes = 1 + random.below(3 * usize::from(bitplanes) - 2);
+        let sub_band = [
+            SubBandType::LowLow,
+            SubBandType::LowHigh,
+            SubBandType::HighLow,
+            SubBandType::HighHigh,
+        ][random.below(4)];
+        Self {
+            data: random.data(width * height),
+            width: u32::try_from(width).unwrap(),
+            height: u32::try_from(height).unwrap(),
+            bitplanes,
+            passes: u8::try_from(passes).unwrap(),
+            sub_band,
+        }
+    }
+
+    fn scalar(&self, context: &mut BitPlaneDecodeContext) -> Vec<u32> {
+        let segment = J2kCodeBlockSegment {
+            data_offset: 0,
+            data_length: u32::try_from(self.data.len()).unwrap(),
+            start_coding_pass: 0,
+            end_coding_pass: self.passes,
+            use_arithmetic: true,
+        };
+        let style = CodeBlockStyle {
+            selective_arithmetic_coding_bypass: false,
+            reset_context_probabilities: false,
+            termination_on_each_pass: false,
+            vertically_causal_context: false,
+            segmentation_symbols: false,
+            high_throughput_block_coding: false,
+            mixed_block_coding: false,
+        };
+        decode_code_block_segments_validated(
+            &self.data,
+            &[segment],
+            self.width,
+            self.height,
+            0,
+            self.passes,
+            self.bitplanes,
+            self.sub_band,
+            &style,
+            true,
+            context,
+        )
+        .unwrap();
+        context
+            .coefficient_rows()
+            .flatten()
+            .map(|c| {
+                let bits = c.to_bits();
+                u32::try_from((bits & 0x7FFF_FFFF) | (bits >> 63) << 31).unwrap()
+            })
+            .collect()
+    }
+}
+
+#[test]
+fn the_lanes_give_the_scalar_coefficients() {
+    if !available() {
+        return;
+    }
+    let mut random = Random(1);
+    let mut engine = Engine::new();
+    let mut batch = Batch::default();
+    let mut context = BitPlaneDecodeContext::default();
+    for round in 0..300 {
+        // from fewer blocks than lanes to several turns of each lane
+        let jobs: Vec<Job> = (0..1 + random.below(50))
+            .map(|_| Job::random(&mut random))
+            .collect();
+        batch.clear();
+        for job in &jobs {
+            let band = match job.sub_band {
+                SubBandType::LowLow | SubBandType::LowHigh => Band::LowLow,
+                SubBandType::HighLow => Band::HighLow,
+                SubBandType::HighHigh => Band::HighHigh,
+            };
+            batch.push(
+                &job.data,
+                job.width,
+                job.height,
+                job.bitplanes,
+                job.passes,
+                band,
+            );
+        }
+        assert!(engine.decode::<false>(&mut batch));
+        for (index, job) in jobs.iter().enumerate() {
+            assert!(
+                batch.coefficients(index) == job.scalar(&mut context),
+                "round {round}, block {index}: {}x{}, {} bytes, {} passes of {} bit-planes, {:?}",
+                job.width,
+                job.height,
+                job.data.len(),
+                job.passes,
+                job.bitplanes,
+                job.sub_band
+            );
+        }
+    }
+}
+
+/// A 512x384 colour image, enough code-blocks for the lanes.
+fn encoded(random: &mut Random, lossy: bool) -> Vec<u8> {
+    use j2k::{
+        J2kLosslessEncodeOptions, J2kLosslessSamples, J2kLossyEncodeOptions, J2kLossySamples,
+        encode_j2k_lossless, encode_j2k_lossy,
+    };
+    let (width, height) = (512u32, 384u32);
+    let pixels: Vec<u8> = (0..width * height * 3)
+        .map(|at| {
+            let smooth = (at / 3 % width / 7 + at / (3 * width) / 5) % 200;
+            u8::try_from(smooth + u32::try_from(random.below(40)).unwrap()).unwrap()
+        })
+        .collect();
+    if lossy {
+        let samples = J2kLossySamples::new(&pixels, width, height, 3, 8, false).unwrap();
+        encode_j2k_lossy(samples, &J2kLossyEncodeOptions::default())
+            .unwrap()
+            .codestream
+    } else {
+        let samples = J2kLosslessSamples::new(&pixels, width, height, 3, 8, false).unwrap();
+        encode_j2k_lossless(samples, &J2kLosslessEncodeOptions::default())
+            .unwrap()
+            .codestream
+    }
+}
+
+/// The decode of `data` with the instruction set `isa`.
+fn decode(
+    decoder: &mut Decoder,
+    isa: &str,
+    data: &[u8],
+    reduce: u8,
+) -> Result<(Decoded, Vec<u8>), Error> {
+    with_isa(isa, || {
+        let size = decoder.output_size(data, reduce, None)?;
+        let stride = size.width as usize * usize::from(size.components);
+        let mut out = alloc::vec![0; stride * size.height as usize];
+        let decoded = decoder.decode_into(data, reduce, &mut out, stride)?;
+        Ok((decoded, out))
+    })
+}
+
+#[test]
+fn whole_decodes_give_the_scalar_results_and_errors() {
+    if !available() {
+        return;
+    }
+    let mut random = Random(2);
+    let mut reused = Decoder::new();
+    for lossy in [false, true] {
+        let data = encoded(&mut random, lossy);
+        for reduce in 0..2 {
+            BLOCKS.set(0);
+            let scalar = decode(&mut Decoder::new(), "scalar", &data, reduce);
+            assert_eq!(BLOCKS.get(), 0);
+            assert!(scalar.is_ok(), "{lossy} {reduce} {:?}", scalar.err());
+            assert!(decode(&mut reused, "avx512", &data, reduce) == scalar);
+            assert!(BLOCKS.get() > 0, "the lanes decoded nothing");
+        }
+        // cut and corrupted files
+        for round in 0..150 {
+            let mut bad = data.clone();
+            if round % 3 == 0 {
+                bad.truncate(random.below(data.len()));
+            }
+            for _ in 0..round % 7 {
+                if !bad.is_empty() {
+                    let at = random.below(bad.len());
+                    bad[at] = random.next().to_le_bytes()[0];
+                }
+            }
+            let scalar = decode(&mut Decoder::new(), "scalar", &bad, 0);
+            assert!(
+                decode(&mut reused, "avx512", &bad, 0) == scalar,
+                "round {round}"
+            );
+        }
+        // the same memory limits refuse the same decodes
+        for shift in 16..28 {
+            for part in 0..4u64 {
+                let limits = Limits {
+                    max_memory: (1 << shift) + part * (1 << (shift - 2)),
+                    ..Limits::default()
+                };
+                let scalar = decode(&mut Decoder::with_limits(limits), "scalar", &data, 0);
+                let lanes = decode(&mut Decoder::with_limits(limits), "avx512", &data, 0);
+                assert!(lanes == scalar, "max_memory {}", limits.max_memory);
+            }
+        }
+    }
+}

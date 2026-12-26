@@ -50,6 +50,13 @@ impl Isa {
         self
     }
 
+    /// Whether this call may decode code-blocks in the AVX-512 lanes, which need a few
+    /// extensions more than the other sixteen-lane kernels.
+    #[cfg(target_arch = "x86_64")]
+    pub(crate) fn avx512() -> bool {
+        matches!(Self::current(), Self::Avx512(_)) && super::tier1::available()
+    }
+
     #[allow(dead_code)] // used by the fuzz targets and the tests
     fn name(self) -> &'static str {
         match self {
@@ -109,9 +116,9 @@ pub(crate) fn available() -> Vec<&'static str> {
     names
 }
 
-/// For the fuzz targets: runs `run` with the instruction set `name` on this thread (the scalar
-/// code for a name the processor does not run).
-#[cfg(feature = "fuzzing")]
+/// For the fuzz targets and tests: runs `run` with the instruction set `name` on this thread
+/// (the scalar code for a name the processor does not run).
+#[cfg(any(test, feature = "fuzzing"))]
 pub(crate) fn with<T>(name: &str, run: impl FnOnce() -> T) -> T {
     let best = Isa::best();
     OVERRIDE.set(Some(
