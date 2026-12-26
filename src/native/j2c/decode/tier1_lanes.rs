@@ -69,6 +69,8 @@ mod lanes {
     std::thread_local! {
         /// The blocks the lanes decoded on this thread, for the tests.
         pub(super) static BLOCKS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+        /// The bytes last charged on this thread for what the lanes grew by.
+        pub(super) static CHARGED: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
     }
 
     #[derive(Clone, Copy)]
@@ -283,6 +285,23 @@ mod lanes {
         Ok(())
     }
 
+    /// Charges what the lanes grew by to the structural plan, which already counts the `held`
+    /// bytes that they brought to the tile.
+    fn charge_growth(
+        tile_ctx: &TileDecodeContext,
+        storage: &mut DecompositionStorage<'_>,
+        held: usize,
+    ) -> Result<()> {
+        let grown = tile_ctx.tier1_lanes.allocated_bytes().saturating_sub(held);
+        #[cfg(test)]
+        CHARGED.set(grown);
+        storage.structural_workspace_bytes = storage
+            .structural_workspace_bytes
+            .checked_add(grown)
+            .ok_or(ValidationError::ImageTooLarge)?;
+        Ok(())
+    }
+
     /// Decodes in the lanes what they can of the parsed tile's code-blocks. Never fails for
     /// the tile's data: what the lanes leave is decoded, and judged, by the scalar passes.
     pub(crate) fn decode_tile(
@@ -328,7 +347,7 @@ mod lanes {
         }
         let chosen = lanes.candidates.len() - first;
         if chosen < MIN_BLOCKS {
-            return Ok(());
+            return charge_growth(tile_ctx, storage, held);
         }
 
         let (mut samples, mut units, mut planes) = (0usize, 0usize, 0usize);
@@ -408,13 +427,7 @@ mod lanes {
         }
         #[cfg(test)]
         BLOCKS.set(BLOCKS.get() + chosen);
-        // Charge what grew to the structural plan, which already counts what was held.
-        let grown = tile_ctx.tier1_lanes.allocated_bytes().saturating_sub(held);
-        storage.structural_workspace_bytes = storage
-            .structural_workspace_bytes
-            .checked_add(grown)
-            .ok_or(ValidationError::ImageTooLarge)?;
-        Ok(())
+        charge_growth(tile_ctx, storage, held)
     }
 }
 
