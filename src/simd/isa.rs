@@ -1,6 +1,7 @@
 //! The instruction set of the kernels: the best the processor has, chosen once, unless
-//! `LAMELLE_J2K_SIMD` caps it: `scalar` on any processor, `avx2` on one with AVX-512 (any other
-//! value leaves the best). AVX-512 is a level with the feature `avx512` only.
+//! `LAMELLE_J2K_SIMD` caps it: `scalar` on any processor; on x86, `avx2` leaves AVX-512 out, and
+//! the name of a lower level, from `sse` to `avx`, runs the scalar code, as no kernel stops there.
+//! Any other value leaves the best. AVX-512 is a level with the feature `avx512` only.
 
 use std::sync::OnceLock;
 
@@ -28,7 +29,7 @@ pub(crate) enum Isa {
 
 impl Isa {
     /// The best that the processor has.
-    fn best() -> Self {
+    pub(super) fn best() -> Self {
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         if let Some(token) = Avx2::detect() {
             #[cfg(feature = "avx512")]
@@ -54,6 +55,17 @@ impl Isa {
         self
     }
 
+    /// `self`, or the level `name` when it is lower.
+    pub(super) fn capped(self, name: &str) -> Self {
+        match name {
+            "scalar" => Self::Scalar,
+            #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+            "sse" | "sse2" | "sse3" | "ssse3" | "sse4.1" | "sse4.2" | "avx" => Self::Scalar,
+            "avx2" => self.narrow(),
+            _ => self,
+        }
+    }
+
     /// Whether this call may decode code-blocks in the AVX-512 lanes, which need a few
     /// extensions more than the other sixteen-lane kernels.
     #[cfg(all(feature = "avx512", target_arch = "x86_64"))]
@@ -62,7 +74,7 @@ impl Isa {
     }
 
     #[allow(dead_code)] // used by the fuzz targets and the tests
-    fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
             Self::Scalar => "scalar",
             #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
@@ -92,13 +104,9 @@ impl Isa {
     /// The instruction set of this process, chosen once.
     fn detected() -> Self {
         static CURRENT: OnceLock<Isa> = OnceLock::new();
-        *CURRENT.get_or_init(|| {
-            let best = Self::best();
-            match std::env::var("LAMELLE_J2K_SIMD").ok().as_deref() {
-                Some("scalar") => Self::Scalar,
-                Some("avx2") => best.narrow(),
-                _ => best,
-            }
+        *CURRENT.get_or_init(|| match std::env::var("LAMELLE_J2K_SIMD") {
+            Ok(name) => Self::best().capped(&name),
+            Err(_) => Self::best(),
         })
     }
 }
