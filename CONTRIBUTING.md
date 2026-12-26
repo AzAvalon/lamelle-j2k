@@ -26,6 +26,13 @@ make pre-commit    # the commit hooks on the whole tree
 make lint-bench    # clippy on the benchmark crate (bench/)
 ```
 
+The tests of the AVX-512 kernels pass without running them on a processor that lacks AVX-512.
+Before a release, run them on one that has it; the variable makes the run fail anywhere else:
+
+```sh
+LAMELLE_J2K_EXPECT_ISA=avx512 cargo nextest run -p lamelle-j2k --all-features
+```
+
 ## Rules the code follows
 
 - **Untrusted input.** Sizes, offsets and counts read from a file are checked before any

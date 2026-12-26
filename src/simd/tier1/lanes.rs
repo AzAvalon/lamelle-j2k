@@ -7,8 +7,8 @@
 //! A step costs the same however few lanes still have a block, so a batch whose last blocks
 //! outlast the others may cost more than in scalar code. Once its steps have cost more than the
 //! scalar code would have, with those last blocks started over, the lanes leave them: the batch
-//! then costs three times the scalar code at most, and a batch that keeps the lanes busy never
-//! gets there.
+//! then costs about three times the scalar code at most, plus one unit, by this estimate
+//! (`STEP_COST`), and a batch that keeps the lanes busy never gets there.
 
 use alloc::boxed::Box;
 use core::arch::x86_64::*;

@@ -15,10 +15,15 @@ pub struct Limits {
     /// Most bytes of working memory a decode may hold at once: wavelet coefficients, the
     /// component planes, scratch rows. The output buffer, which the caller owns, is not
     /// counted. The decoder has a ceiling of its own, 512 MiB, which this cannot raise.
+    ///
+    /// With the feature `avx512`, on a processor that has it, the classic code-blocks that a tile
+    /// (or the region of it) needs are held decoded at once, about 4 bytes a sample and 4 a coded
+    /// byte. This memory never makes a decode fail: one refused at the limit while it was held
+    /// runs once more without it, so it may take about twice the time.
     pub max_memory: u64,
     /// Most bytes of working memory a [`crate::Decoder`] keeps after a decode, for the next one.
     /// A decode that used more frees it all when it ends ([`crate::Decoder::shrink`] frees it on
-    /// demand). 0 keeps nothing.
+    /// demand). 0 keeps nothing. The code-blocks held with the feature `avx512` count too.
     pub max_retained: u64,
 }
 
