@@ -14,6 +14,8 @@ use crate::simd::tier1::{Band, Batch, Engine, available};
 use crate::simd::with_isa;
 use crate::{Decoded, Decoder, Error, Limits};
 
+mod memory;
+
 /// SplitMix64.
 struct Random(u64);
 

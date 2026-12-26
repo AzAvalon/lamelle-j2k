@@ -8,7 +8,7 @@ use crate::color::ColorConversion;
 use crate::error::{Error, Result};
 use crate::header::Header;
 use crate::limits::Limits;
-use crate::native::DecoderWorkspace;
+use crate::native::{DecoderWorkspace, LaneMemory};
 use crate::region::Region;
 
 /// A JPEG 2000 decoder. It keeps its working memory from one decode to the next, up to
@@ -201,6 +201,28 @@ impl Decoder {
         out: Out<'_>,
         stride: usize,
     ) -> Result<Decoded> {
+        let mut out = out;
+        let lanes = LaneMemory::allowed();
+        let result = self.decode_with_lanes(data, reduce, region, &mut out, stride, lanes.clone());
+        // The lanes only make a decode faster: one refused with their memory runs without it, in
+        // a workspace that the failure has emptied.
+        if lanes.was_used() && result == Err(Error::LimitExceeded) {
+            let scalar = LaneMemory::forbidden();
+            return self.decode_with_lanes(data, reduce, region, &mut out, stride, scalar);
+        }
+        result
+    }
+
+    /// [`Self::decode`] with the Tier-1 lanes that `lanes` allows.
+    fn decode_with_lanes(
+        &mut self,
+        data: &[u8],
+        reduce: u8,
+        region: Option<Region>,
+        out: &mut Out<'_>,
+        stride: usize,
+        lanes: LaneMemory,
+    ) -> Result<Decoded> {
         let mut decoder = self.open(data)?;
         let (header, format) = self.header_and_format(&decoder, matches!(out, Out::U16(_)))?;
         if reduce > header.reductions {
@@ -215,7 +237,10 @@ impl Decoder {
             region: region.map(Rect::from),
             ycbcr,
         };
-        let control = self.control()?;
+        let control = J2kDecodeControl {
+            lanes,
+            ..self.control()?
+        };
         let retain = usize::try_from(self.limits.max_retained).unwrap_or(usize::MAX);
         let (bytes, stride): (&mut [u8], usize) = match out {
             Out::U8(out) => (out, stride),

@@ -57,6 +57,7 @@ pub(crate) use self::subband_params::sub_band_decode_parameters;
 use self::subband_params::{
     SubBandDecodeParameters, classic_decode_job_parameters, ht_code_block_has_decodable_passes,
 };
+pub(crate) use self::tier1_lanes::LaneMemory;
 pub(crate) use self::workspace::{CpuDecodeParallelism, DecoderContext, DecoderWorkspace};
 
 /// [`decode_with_capacity_retry`] that hands a region decode's samples to

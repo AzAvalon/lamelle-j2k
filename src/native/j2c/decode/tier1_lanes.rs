@@ -5,12 +5,17 @@
 //! Tier-1 would decode without an error, in the plain code-block style, go to the lanes; the
 //! rest, and every block when the lanes are not worth it or their memory does not fit, stay
 //! with the scalar passes.
+//!
+//! The lanes keep their memory beside every later stage of the decode, and from tile to tile, so
+//! a stage may miss the memory limit for them alone. [`LaneMemory`] records that they held some:
+//! a decode refused after that runs once more without them (see `crate::Decoder`), and the scalar
+//! code alone decides whether the image fits.
 
 #[cfg(all(feature = "avx512", target_arch = "x86_64"))]
-pub(crate) use lanes::{Tier1Lanes, decode_tile};
+pub(crate) use lanes::{LaneMemory, Tier1Lanes, decode_tile};
 
 #[cfg(not(all(feature = "avx512", target_arch = "x86_64")))]
-pub(crate) use none::{Tier1Lanes, decode_tile};
+pub(crate) use none::{LaneMemory, Tier1Lanes, decode_tile};
 
 #[cfg(all(test, feature = "avx512", target_arch = "x86_64"))]
 mod tests;
@@ -32,8 +37,10 @@ impl<'a> LaneBlock<'a> {
 #[cfg(all(feature = "avx512", target_arch = "x86_64"))]
 mod lanes {
     use alloc::boxed::Box;
+    use alloc::sync::Arc;
     use alloc::vec::Vec;
     use core::mem::size_of;
+    use core::sync::atomic::{AtomicBool, Ordering};
 
     use super::LaneBlock;
     use crate::native::error::{Result, ValidationError};
@@ -71,6 +78,37 @@ mod lanes {
         bitplanes: u8,
         passes: u8,
         band: Band,
+    }
+
+    /// Whether a decode may use the lanes (not by default) and, shared by its clones, whether
+    /// they held memory during it.
+    #[derive(Debug, Clone, Default)]
+    pub struct LaneMemory(Option<Arc<AtomicBool>>);
+
+    impl LaneMemory {
+        /// The scalar code decodes alone.
+        pub(crate) fn forbidden() -> Self {
+            Self(None)
+        }
+
+        /// The lanes may run.
+        pub(crate) fn allowed() -> Self {
+            Self(Some(Arc::default()))
+        }
+
+        /// The lanes take memory, or hold some.
+        pub(crate) fn record(&self) {
+            if let Some(used) = &self.0 {
+                used.store(true, Ordering::Relaxed);
+            }
+        }
+
+        /// Whether they held some.
+        pub(crate) fn was_used(&self) -> bool {
+            self.0
+                .as_ref()
+                .is_some_and(|used| used.load(Ordering::Relaxed))
+        }
     }
 
     #[derive(Default)]
@@ -230,9 +268,19 @@ mod lanes {
         }
     }
 
-    /// Leaves the lanes empty-handed and without memory: the scalar passes decode the tile.
-    fn give_up(tile_ctx: &mut TileDecodeContext) {
+    /// Leaves the lanes empty-handed and without memory: the scalar passes decode the tile. The
+    /// structural plan no longer counts the `held` bytes that they brought to the tile.
+    fn give_up(
+        tile_ctx: &mut TileDecodeContext,
+        storage: &mut DecompositionStorage<'_>,
+        held: usize,
+    ) -> Result<()> {
         tile_ctx.tier1_lanes = Tier1Lanes::default();
+        storage.structural_workspace_bytes = storage
+            .structural_workspace_bytes
+            .checked_sub(held)
+            .ok_or(ValidationError::ImageTooLarge)?;
+        Ok(())
     }
 
     /// Decodes in the lanes what they can of the parsed tile's code-blocks. Never fails for
@@ -244,21 +292,24 @@ mod lanes {
         storage: &mut DecompositionStorage<'_>,
     ) -> Result<()> {
         tile_ctx.tier1_lanes.clear();
-        if !Isa::avx512() || storage.exact_integer_decode || storage.code_blocks.len() < MIN_BLOCKS
+        if !Isa::avx512()
+            || tile_ctx.operation_control.lanes().0.is_none()
+            || storage.exact_integer_decode
+            || storage.code_blocks.len() < MIN_BLOCKS
         {
             return Ok(());
         }
         tile_ctx.operation_control.check()?;
         let held = tile_ctx.tier1_lanes.allocated_bytes();
         let lanes = &mut tile_ctx.tier1_lanes;
+        tile_ctx.operation_control.lanes().record();
         lanes.candidates.clear();
         if lanes
             .candidates
             .try_reserve(storage.code_blocks.len())
             .is_err()
         {
-            give_up(tile_ctx);
-            return Ok(());
+            return give_up(tile_ctx, storage, held);
         }
         collect(&mut lanes.candidates, tile, header, storage);
         // longest first; the blocks that would dominate are the scalar passes'
@@ -302,8 +353,7 @@ mod lanes {
                 .is_ok()
         });
         if !fits {
-            give_up(tile_ctx);
-            return Ok(());
+            return give_up(tile_ctx, storage, held);
         }
 
         if lanes.engine.is_none() {
@@ -321,8 +371,7 @@ mod lanes {
             && try_resize_decode_elements(&mut lanes.of_block, storage.code_blocks.len(), NONE)
                 .is_ok();
         if !reserved {
-            give_up(tile_ctx);
-            return Ok(());
+            return give_up(tile_ctx, storage, held);
         }
         for candidate in &lanes.candidates[first..] {
             let block = &storage.code_blocks[candidate.block as usize];
@@ -355,8 +404,7 @@ mod lanes {
             .as_mut()
             .is_some_and(|engine| engine.decode::<false>(&mut lanes.batch));
         if !decoded {
-            give_up(tile_ctx);
-            return Ok(());
+            return give_up(tile_ctx, storage, held);
         }
         #[cfg(test)]
         BLOCKS.set(BLOCKS.get() + chosen);
@@ -375,6 +423,28 @@ mod none {
     use super::LaneBlock;
     use crate::native::error::Result;
     use crate::native::j2c::decode::{DecompositionStorage, Header, Tile, TileDecodeContext};
+
+    /// Nothing to allow or to record.
+    #[derive(Debug, Clone, Default)]
+    pub struct LaneMemory;
+
+    impl LaneMemory {
+        pub(crate) fn forbidden() -> Self {
+            Self
+        }
+
+        pub(crate) fn allowed() -> Self {
+            Self
+        }
+
+        #[allow(clippy::unused_self, reason = "as the lanes of x86-64")]
+        pub(crate) fn record(&self) {}
+
+        #[allow(clippy::unused_self, reason = "as the lanes of x86-64")]
+        pub(crate) fn was_used(&self) -> bool {
+            false
+        }
+    }
 
     /// No lanes on this target, or without the feature.
     #[derive(Default)]

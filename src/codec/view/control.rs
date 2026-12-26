@@ -7,6 +7,7 @@ use core::num::NonZeroUsize;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use crate::codec::J2kError;
+use crate::native::LaneMemory;
 
 /// Cooperative cancellation shared with a running decode operation.
 ///
@@ -47,6 +48,8 @@ pub struct J2kDecodeControl {
     pub max_output_bytes: Option<usize>,
     /// Optional cooperative cancellation token.
     pub cancellation: Option<J2kCancellationToken>,
+    /// Whether classic Tier-1 may run in the AVX-512 lanes, and whether it did.
+    pub(crate) lanes: LaneMemory,
 }
 
 impl J2kDecodeControl {
@@ -85,6 +88,7 @@ impl J2kDecodeControl {
             self.max_working_memory_bytes.map(NonZeroUsize::get),
             self.cancellation.as_ref().map(J2kCancellationToken::flag),
         )
+        .with_lanes(self.lanes.clone())
     }
     pub(crate) fn check_cancelled(&self) -> Result<(), J2kError> {
         if self

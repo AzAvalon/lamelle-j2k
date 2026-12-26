@@ -5,6 +5,7 @@
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicBool, Ordering};
 
+use crate::native::j2c::LaneMemory;
 use crate::native::{DEFAULT_MAX_DECODE_BYTES, DecodeError, DecodingError, Result};
 
 /// Native working-memory and cooperative cancellation policy for one operation.
@@ -14,6 +15,7 @@ pub struct DecodeOperationControl {
     limit: usize,
     cancellation: Option<Arc<AtomicBool>>,
     retained_bytes: usize,
+    lanes: LaneMemory,
 }
 
 impl Default for DecodeOperationControl {
@@ -32,7 +34,22 @@ impl DecodeOperationControl {
                 .min(DEFAULT_MAX_DECODE_BYTES),
             cancellation,
             retained_bytes: 0,
+            lanes: LaneMemory::forbidden(),
         }
+    }
+
+    /// The same policy with `lanes`, which says whether Tier-1 may run in the AVX-512 lanes.
+    #[must_use]
+    pub(crate) fn with_lanes(self, lanes: LaneMemory) -> Self {
+        Self { lanes, ..self }
+    }
+
+    #[cfg_attr(
+        not(all(feature = "avx512", target_arch = "x86_64")),
+        allow(dead_code, reason = "only the lanes ask")
+    )]
+    pub(crate) fn lanes(&self) -> &LaneMemory {
+        &self.lanes
     }
 
     /// Stop before starting another bounded unit of work.

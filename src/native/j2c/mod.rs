@@ -33,6 +33,7 @@ use crate::native::{DecodeSettings, Image, resolve_alpha_and_color_space};
 
 use crate::native::math::{SIMD_WIDTH, SimdBuffer};
 pub(crate) use codestream::Header;
+pub(crate) use decode::LaneMemory;
 pub(crate) use decode::is_capacity_error;
 pub(crate) use decode::{CpuDecodeParallelism, DecoderContext, DecoderWorkspace};
 pub(crate) use decode::{
