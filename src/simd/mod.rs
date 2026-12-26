@@ -17,6 +17,8 @@
     allow(dead_code, unused_imports)
 )]
 
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+pub(crate) mod frame;
 mod isa;
 #[cfg(all(feature = "avx512", target_arch = "x86_64"))]
 pub(crate) mod tier1;
