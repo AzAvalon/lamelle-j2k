@@ -102,7 +102,7 @@ impl Isa {
     }
 
     /// The instruction set of this process, chosen once.
-    fn detected() -> Self {
+    pub(super) fn detected() -> Self {
         static CURRENT: OnceLock<Isa> = OnceLock::new();
         *CURRENT.get_or_init(|| match std::env::var("LAMELLE_J2K_SIMD") {
             Ok(name) => Self::best().capped(&name),

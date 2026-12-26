@@ -2,6 +2,20 @@
 
 use crate::native::math::{ScalarSimd, Simd};
 
+/// `LAMELLE_J2K_EXPECT_ISA` names the level that this run must have: a processor or a build
+/// without it fails here, where the other tests would pass without a word.
+#[test]
+fn covers_the_expected_isa() {
+    if let Ok(name) = std::env::var("LAMELLE_J2K_EXPECT_ISA") {
+        assert_eq!(super::Isa::detected().name(), name);
+        #[cfg(all(feature = "avx512", target_arch = "x86_64"))]
+        assert!(
+            name != "avx512" || super::tier1::available(),
+            "no Tier-1 lanes"
+        );
+    }
+}
+
 /// Values that test rounding, saturation, signs and NaN, then pseudo-random ones.
 fn values() -> Vec<f32> {
     let mut values = vec![
