@@ -497,6 +497,25 @@ fn synthesize_level_columns<S: Simd>(
     };
     match source {
         Some((low_source, high_source)) => {
+            let wide = S::WIDE && level.x0.is_multiple_of(2) && {
+                let synthesize = if level.transform == WaveletTransform::Reversible53 {
+                    S::wide_synthesize_row::<true>
+                } else {
+                    S::wide_synthesize_row::<false>
+                };
+                synthesize(
+                    simd,
+                    low_source,
+                    high_source,
+                    &mut out[..columns.len()],
+                    columns.start,
+                    level.high_pass,
+                    row_scale,
+                )
+            };
+            if wide {
+                return;
+            }
             if columns.len() == level.width {
                 synthesize_row(
                     simd,
@@ -802,6 +821,14 @@ fn lift_wavefronts<S: Simd, const STEPS: usize, const ROWS: usize>(
     let Some(mut window) = rows.window::<ROWS>(first) else {
         return false;
     };
+    let widened = if STEPS == HALO_ROWS_53 {
+        simd.wide_lift_window::<true, ROWS>(&mut window)
+    } else {
+        simd.wide_lift_window::<false, ROWS>(&mut window)
+    };
+    if widened {
+        return true;
+    }
     if STEPS == HALO_ROWS_53 {
         lift_window::<S, STEPS, ROWS>(
             simd,

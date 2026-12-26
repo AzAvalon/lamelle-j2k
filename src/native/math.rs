@@ -84,6 +84,45 @@ mod inner {
             }
         }
 
+        /// Whether the `wide_*` kernels below run here. Each returns false, having done
+        /// nothing, when it does not, and the caller takes its eight-lane kernel.
+        const WIDE: bool = false;
+        /// The horizontal synthesis of columns `first_column..` of a row that starts low-pass
+        /// into `out` (see `idwt::banded`).
+        #[allow(clippy::too_many_arguments)]
+        fn wide_synthesize_row<const REVERSIBLE: bool>(
+            self,
+            _low: &[f32],
+            _high: &[f32],
+            _out: &mut [f32],
+            _first_column: usize,
+            _high_pass: f32,
+            _row_scale: f32,
+        ) -> bool {
+            false
+        }
+        /// The vertical lifting of a window of rows (see `idwt::banded`).
+        fn wide_lift_window<const REVERSIBLE: bool, const ROWS: usize>(
+            self,
+            _rows: &mut [&mut [f32]; ROWS],
+        ) -> bool {
+            false
+        }
+        /// The RGB8 pack of the whole of `out`; the planes hold as many pixels.
+        fn wide_pack_rgb8<const YCBCR: bool>(self, _planes: [&[f32]; 3], _out: &mut [u8]) -> bool {
+            false
+        }
+        /// The fused ICT and RGB8 pack of the whole of `out`.
+        fn wide_ict_rgb8<const CENTERED: bool, const YCBCR: bool>(
+            self,
+            _planes: [&[f32]; 3],
+            _addends: [f32; 3],
+            _shift: [f32; 3],
+            _out: &mut [u8],
+        ) -> bool {
+            false
+        }
+
         /// Whether [`Simd::ht_quad_pair`] runs on vectors here, so that the HT block decoder
         /// should use it; false for the scalar code, which has its own per-sample path.
         const HT_QUAD_PAIR: bool = false;
@@ -498,6 +537,14 @@ mod inner {
             match $crate::simd::Isa::current() {
                 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
                 $crate::simd::Isa::Avx2(token) => token.vectorize(
+                    #[inline(always)]
+                    || {
+                        let $simd = token;
+                        $body
+                    },
+                ),
+                #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+                $crate::simd::Isa::Avx512(token) => token.vectorize(
                     #[inline(always)]
                     || {
                         let $simd = token;

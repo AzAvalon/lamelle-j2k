@@ -6,10 +6,13 @@ use core::arch::x86::*;
 #[cfg(target_arch = "x86_64")]
 use core::arch::x86_64::*;
 
+use super::avx512;
 use crate::native::math::{DequantParams, HtQuadPair, HtQuadPairF32, Simd, ht_window16};
 
+/// With `WIDE`, also the proof of the AVX-512 extensions of [`Avx2::widen`]: the eight-lane
+/// operations are the same, compiled with them, and the sixteen-lane kernels run.
 #[derive(Clone, Copy)]
-pub(crate) struct Avx2(());
+pub(crate) struct Avx2<const WIDE: bool = false>(());
 
 impl Avx2 {
     pub(crate) fn detect() -> Option<Self> {
@@ -17,16 +20,41 @@ impl Avx2 {
             .then_some(Self(()))
     }
 
-    /// Runs `run` compiled for AVX2 and FMA: what it inlines (the kernels are
-    /// `#[inline(always)]`) uses them.
+    /// The AVX-512 form, on processors with F, BW, DQ, VL, VBMI and VBMI2 (Ice Lake, Zen 4 and
+    /// later, which leaves out those that lower their clock the most).
+    pub(crate) fn widen(self) -> Option<Avx2<true>> {
+        (std::is_x86_feature_detected!("avx512f")
+            && std::is_x86_feature_detected!("avx512bw")
+            && std::is_x86_feature_detected!("avx512dq")
+            && std::is_x86_feature_detected!("avx512vl")
+            && std::is_x86_feature_detected!("avx512vbmi")
+            && std::is_x86_feature_detected!("avx512vbmi2"))
+        .then_some(Avx2(()))
+    }
+}
+
+impl<const WIDE: bool> Avx2<WIDE> {
+    /// Runs `run` compiled for the instruction set: what it inlines (the kernels are
+    /// `#[inline(always)]`) uses it.
     #[inline(always)]
     pub(crate) fn vectorize<R>(self, run: impl FnOnce() -> R) -> R {
         #[target_feature(enable = "avx2,fma")]
         fn with_avx2<R>(run: impl FnOnce() -> R) -> R {
             run()
         }
-        // SAFETY: an `Avx2` exists only on a processor with AVX2 and FMA (`detect`).
-        unsafe { with_avx2(run) }
+        #[target_feature(
+            enable = "avx2,fma,avx512f,avx512bw,avx512dq,avx512vl,avx512vbmi,avx512vbmi2"
+        )]
+        fn with_avx512<R>(run: impl FnOnce() -> R) -> R {
+            run()
+        }
+        if WIDE {
+            // SAFETY: an `Avx2<true>` exists only on a processor with these (`widen`).
+            unsafe { with_avx512(run) }
+        } else {
+            // SAFETY: an `Avx2` exists only on a processor with AVX2 and FMA (`detect`).
+            unsafe { with_avx2(run) }
+        }
     }
 }
 
@@ -81,8 +109,72 @@ fn store_bytes([r, g, b]: [__m256i; 3], out: &mut [u8; 24]) {
     clippy::inline_always,
     reason = "single vector operations, inlined into the dispatched kernels"
 )]
-impl Simd for Avx2 {
+impl<const WIDE: bool> Simd for Avx2<WIDE> {
     type F = __m256;
+    const WIDE: bool = WIDE;
+
+    #[inline(always)]
+    fn wide_synthesize_row<const REVERSIBLE: bool>(
+        self,
+        low: &[f32],
+        high: &[f32],
+        out: &mut [f32],
+        first_column: usize,
+        high_pass: f32,
+        row_scale: f32,
+    ) -> bool {
+        if !WIDE || low.len() < 16 || high.len() < 16 {
+            return false;
+        }
+        // SAFETY: `self` is wide, so the processor has the kernel's features.
+        unsafe {
+            avx512::synthesize_row::<REVERSIBLE>(
+                low,
+                high,
+                out,
+                first_column,
+                high_pass,
+                row_scale,
+            );
+        }
+        true
+    }
+
+    #[inline(always)]
+    fn wide_lift_window<const REVERSIBLE: bool, const ROWS: usize>(
+        self,
+        rows: &mut [&mut [f32]; ROWS],
+    ) -> bool {
+        if WIDE {
+            // SAFETY: as above.
+            unsafe { avx512::lift_window::<REVERSIBLE, ROWS>(rows) };
+        }
+        WIDE
+    }
+
+    #[inline(always)]
+    fn wide_pack_rgb8<const YCBCR: bool>(self, planes: [&[f32]; 3], out: &mut [u8]) -> bool {
+        if WIDE {
+            // SAFETY: as above.
+            unsafe { avx512::pack_rgb8::<YCBCR>(planes, out) };
+        }
+        WIDE
+    }
+
+    #[inline(always)]
+    fn wide_ict_rgb8<const CENTERED: bool, const YCBCR: bool>(
+        self,
+        planes: [&[f32]; 3],
+        addends: [f32; 3],
+        shift: [f32; 3],
+        out: &mut [u8],
+    ) -> bool {
+        if WIDE {
+            // SAFETY: as above.
+            unsafe { avx512::ict_rgb8::<CENTERED, YCBCR>(planes, addends, shift, out) };
+        }
+        WIDE
+    }
 
     #[inline(always)]
     fn load(self, slice: &[f32]) -> __m256 {

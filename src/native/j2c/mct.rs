@@ -374,11 +374,19 @@ impl DeferredMct {
             .min(luma.len())
             .min(cb.len())
             .min(cr.len());
+        let shift = self.rounding.unwrap_or([0.0; 3]);
+        if simd.wide_ict_rgb8::<CENTERED, YCBCR>(
+            [luma, cb, cr],
+            self.addends,
+            shift,
+            &mut output[..3 * len],
+        ) {
+            return;
+        }
         // Whole blocks of eight pixels on vectors, then the rest.
         let start =
             self.pack_ict_rgb8_blocks::<CENTERED, YCBCR, S>(simd, [luma, cb, cr], output, len);
         let pixels = output.as_chunks_mut::<3>().0;
-        let shift = self.rounding.unwrap_or([0.0; 3]);
         for index in start..len {
             let mut red = mul_add(cr[index], mct::ICT_INV_R_CR, luma[index]) + self.addends[0];
             let mut green = mul_add(
