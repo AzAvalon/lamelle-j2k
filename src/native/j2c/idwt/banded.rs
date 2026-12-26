@@ -45,8 +45,8 @@ const HALO_ROWS_53: usize = 2;
 const HALO_ROWS_97: usize = 4;
 const MAX_HALO_ROWS: usize = HALO_ROWS_97;
 
-/// Levels smaller than this run the plain path; banding saves nothing there.
-const MIN_BANDED_SAMPLES: usize = 64 * 64;
+/// Levels smaller than this run the plain path, whose horizontal lifting is scalar.
+const MIN_BANDED_SAMPLES: usize = 16 * 16;
 
 /// Halo rows a strip worker keeps: one per lifting step, shared by the rows
 /// above and below the strip, with room for both neighbors of a row.
