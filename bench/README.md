@@ -48,6 +48,16 @@ decoders are not built for WebAssembly (OpenJPEG is C). Results go to `BENCH_WAS
 
 ## The site
 
+`pages/` and `ci/` are the benchmark site and the script that builds it. A run writes
+`summary.json` (the rows the site reads: `lib`, `slide` (the corpus), `scenario`, `variant`, and
+the metrics `ms_per_tile`, `mb_per_s`, `x_vs_j2k` and `rss_peak_mib`); a row's scenario names the
+scale and the processor family (`1/1 x86_64`, `1/4 aarch64`, `1/8 wasm32`). `make bench-site`
+builds the site of `BENCH_OUT` alone in `target/site`, `make bench-preview` serves it, and
+`make rules` runs the script's tests. The corpora come from the prefix `codecs/j2k/` of the corpus
+bucket (`make pull-corpus`, with `R2_BUCKET` and the `AWS_*` variables).
+
+## The site
+
 The history page and the page of one commit (`pages/`) show the runs that `ci/pages.py` stores.
 Each run keeps what its runners recorded (processor, compiler and flags, rounds and passes) and
 the versions of the other decoders from `Cargo.lock`. The pages show these in their section
