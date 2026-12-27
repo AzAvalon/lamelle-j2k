@@ -48,6 +48,12 @@ pub(crate) struct ComponentSizeInfo {
     pub(crate) vertical_resolution: u8,
 }
 
+/// The samples of `start..end` of the reference grid that a component with one sample every
+/// `step` points has there (B-1, B-12): the multiples of `step`, none when no multiple lies there.
+pub(crate) fn samples_in(start: u32, end: u32, step: u32) -> u32 {
+    end.div_ceil(step).saturating_sub(start.div_ceil(step))
+}
+
 impl SizeData {
     pub(crate) fn tile_x_coord(&self, idx: u32) -> u32 {
         // See B-6.
@@ -95,15 +101,27 @@ impl SizeData {
     // On the shrunk grid the image spans [ceil(origin / s), ceil(extent / s)),
     // which can be one sample narrower than ceil((extent - origin) / s).
     pub(crate) fn checked_image_width(&self) -> Result<u32> {
-        let shrink_factor = self.checked_x_shrink_factor()?;
-        Ok(self.reference_grid_width.div_ceil(shrink_factor)
-            - self.image_area_x_offset.div_ceil(shrink_factor))
+        Ok(samples_in(
+            self.image_area_x_offset,
+            self.reference_grid_width,
+            self.checked_x_shrink_factor()?,
+        ))
     }
 
     pub(crate) fn checked_image_height(&self) -> Result<u32> {
-        let shrink_factor = self.checked_y_shrink_factor()?;
-        Ok(self.reference_grid_height.div_ceil(shrink_factor)
-            - self.image_area_y_offset.div_ceil(shrink_factor))
+        Ok(samples_in(
+            self.image_area_y_offset,
+            self.reference_grid_height,
+            self.checked_y_shrink_factor()?,
+        ))
+    }
+
+    /// Whether the picture of a decode has no sample. The image area always has points of the
+    /// reference grid, but the sampling that all components share, or a reduction, can step over
+    /// all of them. The header and every reduction are checked with this, so that no decode
+    /// starts with a width or a height of zero.
+    pub(crate) fn is_empty_image(&self) -> Result<bool> {
+        Ok(self.checked_image_width()? == 0 || self.checked_image_height()? == 0)
     }
 
     pub(crate) fn checked_x_shrink_factor(&self) -> Result<u32> {

@@ -65,6 +65,10 @@ pub(super) fn size_marker(
         bail!(ValidationError::TooManyTiles);
     }
 
+    if size_data.is_empty_image()? {
+        bail!(ValidationError::InvalidDimensions);
+    }
+
     Ok(size_data)
 }
 

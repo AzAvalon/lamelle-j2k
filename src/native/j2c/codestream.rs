@@ -19,7 +19,7 @@ pub(crate) use model::{
     CodeBlockStyle, CodingStyleComponent, CodingStyleDefault, CodingStyleFlags,
     CodingStyleParameters, ComponentInfo, ComponentSizeInfo, Header, PacketLengthMarker,
     PpmMarkerData, PpmPacket, ProgressionChange, ProgressionOrder, QuantizationInfo,
-    QuantizationStyle, RgnMarkerData, SizeData, StepSize, WaveletTransform,
+    QuantizationStyle, RgnMarkerData, SizeData, StepSize, WaveletTransform, samples_in,
 };
 pub(crate) use progression::poc_marker;
 pub(crate) use quantization::{qcc_marker, qcd_marker};
