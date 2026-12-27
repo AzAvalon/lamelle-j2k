@@ -256,13 +256,16 @@ mod native {
         reference: &[Vec<u8>],
         wide: &[bool],
         reduce: u8,
-    ) -> Result<String, Error> {
+    ) -> Result<(String, Vec<bool>), Error> {
         let mut decoder = decoder(id)?;
+        let mut decoded = Vec::new();
         let (mut differ, mut largest, mut failed, mut samples, mut off) =
             (0, 0_i64, 0, 0_u64, 0_u64);
         let mut out = Vec::new();
         for ((file, expected), &wide) in data.iter().zip(reference).zip(wide) {
-            if decoder.decode(file, reduce, &mut out).is_err() {
+            let ok = decoder.decode(file, reduce, &mut out).is_ok();
+            decoded.push(ok);
+            if !ok {
                 failed += 1;
                 continue;
             }
@@ -296,14 +299,15 @@ mod native {
                 largest = largest.max(pairs.iter().map(|(a, b)| (a - b).abs()).max().unwrap_or(0));
             }
         }
-        Ok(if differ == 0 && failed == 0 {
+        let text = if differ == 0 && failed == 0 {
             "same".into()
         } else {
             format!(
                 "{differ} differ (max {largest}, {:.4} % of their samples), {failed} refused",
                 100.0 * off as f64 / samples.max(1) as f64
             )
-        })
+        };
+        Ok((text, decoded))
     }
 
     #[allow(clippy::too_many_lines)]
@@ -400,13 +404,15 @@ mod native {
                     .filter(|(id, ..)| max_reduce(id) >= reduce)
                     .collect();
                 let mut parities = Vec::new();
+                // the files each decoder decodes
+                let mut decodes = Vec::new();
                 for (id, _, command) in &ids {
                     let expected = if id.starts_with("ycbcr-") {
                         &converted
                     } else {
                         &reference
                     };
-                    let parity = match command {
+                    let (parity, decoded) = match command {
                         None => parity(id, data, expected, wide, reduce)?,
                         Some(command) => external_parity(command, &kept_paths, expected, reduce)?,
                     };
@@ -417,6 +423,7 @@ mod native {
                         ok = false;
                     }
                     parities.push(parity);
+                    decodes.push(decoded);
                 }
                 let mut times = vec![Vec::new(); ids.len()];
                 // the instruction set each decoder says it used
@@ -424,12 +431,14 @@ mod native {
                 let mut peaks = vec![0.0_f64; ids.len()];
                 let mut mins = vec![f64::INFINITY; ids.len()];
                 let mut megabytes = vec![f64::NAN; ids.len()];
+                // the decoders that failed while timed
+                let mut broken = vec![false; ids.len()];
                 for round in 0..rounds {
                     for k in 0..ids.len() {
                         let at = (round + k) % ids.len();
                         let (id, cap, command) = &ids[at];
                         let line = if let Some(command) = command {
-                            external_time(command, &kept_paths, &reps, reduce)?
+                            external_time(command, &kept_paths, &reps, reduce)
                         } else {
                             let mut child = Command::new(&exe);
                             child.args(["time", "--decoder", id, "--reps", &reps, "--dir", dir]);
@@ -440,13 +449,20 @@ mod native {
                             };
                             let output = child.output()?;
                             if !output.status.success() {
-                                return Err(format!(
-                                    "{id}: {}",
-                                    String::from_utf8_lossy(&output.stderr)
-                                )
-                                .into());
+                                Err(Error::from(
+                                    String::from_utf8_lossy(&output.stderr).into_owned(),
+                                ))
+                            } else {
+                                Ok(String::from_utf8(output.stdout)?)
                             }
-                            String::from_utf8(output.stdout)?
+                        };
+                        let line = match line {
+                            Ok(line) => line,
+                            Err(error) => {
+                                eprintln!("{name} {id}: round {round} failed: {error}");
+                                broken[at] = true;
+                                continue;
+                            }
                         };
                         if let Some(level) = line.split_whitespace().nth(5) {
                             levels[at] = level.into();
@@ -468,24 +484,39 @@ mod native {
                         times[at].push(ms / count);
                     }
                 }
-                let times_by_round = times.clone();
-                let medians: Vec<f64> = times.iter_mut().map(|it| median(it)).collect();
-                // an external prints no output size: the reference's, per file
-                let mean_bytes =
-                    reference.iter().map(Vec::len).sum::<usize>() as f64 / reference.len() as f64;
-                for (at, (_, _, command)) in ids.iter().enumerate() {
-                    if command.is_some() {
-                        megabytes[at] = mean_bytes / 1e3 / medians[at];
+                for (at, (id, ..)) in ids.iter().enumerate() {
+                    if !broken[at] {
+                        continue;
+                    }
+                    times[at].clear();
+                    if parities[at] == "same" {
+                        parities[at] = "timing failed".into();
+                    }
+                    if id.starts_with("lamelle-j2k") || id.starts_with("ycbcr-lamelle") {
+                        eprintln!("{name} r{reduce} {id}: timing failed");
+                        ok = false;
                     }
                 }
-                let of = |name: &str| {
-                    ids.iter()
-                        .position(|(id, ..)| lib(id) == name)
-                        .map_or(f64::NAN, |at| medians[at])
-                };
+                let times_by_round = times.clone();
+                let medians: Vec<f64> = times.iter_mut().map(|it| median(it)).collect();
+                // an external prints no output size: the reference's, of the files it decodes
+                let sizes: Vec<f64> = reference.iter().map(|it| it.len() as f64 / 1e6).collect();
+                let mb = sizes.iter().sum();
+                for (at, (_, _, command)) in ids.iter().enumerate() {
+                    if broken[at] {
+                        megabytes[at] = f64::NAN;
+                    } else if command.is_some() {
+                        let (decoded, decoded_mb) = of_decoded(&sizes, &decodes[at]);
+                        megabytes[at] = decoded_mb / decoded as f64 * 1e3 / medians[at];
+                    }
+                }
                 // the first j2k and the first OpenJPEG, native or external
-                let (j2k_ms, opj_ms) = (of("j2k"), of("openjpeg"));
+                let first = |name: &str| ids.iter().position(|(id, ..)| lib(id) == name);
+                let (j2k_at, opj_at) = (first("j2k"), first("openjpeg"));
                 for (at, (id, _, command)) in ids.iter().enumerate() {
+                    let (decoded, decoded_mb) = of_decoded(&sizes, &decodes[at]);
+                    let x_j2k = ratio(j2k_at, at, &decodes, &medians);
+                    let x_opj = ratio(opj_at, at, &decodes, &medians);
                     rows.push(row(&Row {
                         id,
                         command: command.is_some(),
@@ -494,9 +525,11 @@ mod native {
                         corpus: name,
                         scenario: &format!("{} {platform}", fraction(reduce)),
                         files: data.len(),
-                        mb: mean_bytes * data.len() as f64 / 1e6,
+                        mb,
+                        decoded,
+                        decoded_mb,
                         per_file: medians[at],
-                        ratio: j2k_ms / medians[at],
+                        ratio: x_j2k,
                         peak: peaks[at],
                         rounds: &times_by_round[at],
                         pixels: &parities[at],
@@ -517,8 +550,8 @@ mod native {
                         data.len(),
                         medians[at],
                         megabytes[at],
-                        j2k_ms / medians[at],
-                        opj_ms / medians[at],
+                        x_j2k,
+                        x_opj,
                         parities[at]
                     )?;
                 }
@@ -554,6 +587,9 @@ mod native {
         scenario: &'a str,
         files: usize,
         mb: f64,
+        /// The files the decoder decodes, and their output.
+        decoded: usize,
+        decoded_mb: f64,
         per_file: f64,
         ratio: f64,
         peak: f64,
@@ -606,12 +642,13 @@ mod native {
             cell.peak
         };
         format!(
-            r#"{{{head},"status":"ok","tiles":{},"mb":{:.3},"corpus_ms":{:.3},"ms_per_tile":{:.4},"mb_per_s":{:.1},"x_vs_j2k":{},"rss_peak_mib":{},"rounds_ms":[{rounds}],"pixels":"{check}"}}"#,
+            r#"{{{head},"status":"ok","tiles":{},"decoded":{},"mb":{:.3},"corpus_ms":{:.3},"ms_per_tile":{:.4},"mb_per_s":{:.1},"x_vs_j2k":{},"rss_peak_mib":{},"rounds_ms":[{rounds}],"pixels":"{check}"}}"#,
             cell.files,
+            cell.decoded,
             cell.mb,
             cell.per_file * files,
             cell.per_file,
-            cell.mb / files / cell.per_file * 1e3,
+            cell.decoded_mb / cell.decoded as f64 / cell.per_file * 1e3,
             json_number(cell.ratio),
             json_number(peak),
         )
@@ -655,7 +692,7 @@ mod native {
         files: &[PathBuf],
         reference: &[Vec<u8>],
         reduce: u8,
-    ) -> Result<String, Error> {
+    ) -> Result<(String, Vec<bool>), Error> {
         let output = Command::new("sh")
             .arg("-c")
             .arg(format!("{command} \"$@\""))
@@ -665,17 +702,45 @@ mod native {
             .output()?;
         let text = String::from_utf8(output.stdout)?;
         let hashes: Vec<&str> = text.lines().collect();
+        // a file without a line differs; `failed`: refused
+        let decoded: Vec<bool> = (0..reference.len())
+            .map(|at| hashes.get(at).is_none_or(|hash| hash.trim() != "failed"))
+            .collect();
+        let refused = decoded.iter().filter(|ok| !**ok).count();
         let differ = reference
             .iter()
-            .zip(&hashes)
-            .filter(|(samples, hash)| format!("{:016x}", fnv1a64(samples)) != hash.trim())
-            .count()
-            + reference.len().saturating_sub(hashes.len());
-        Ok(if differ == 0 {
+            .enumerate()
+            .filter(|&(at, samples)| {
+                decoded[at]
+                    && hashes
+                        .get(at)
+                        .is_none_or(|hash| format!("{:016x}", fnv1a64(samples)) != hash.trim())
+            })
+            .count();
+        let text = if differ == 0 && refused == 0 {
             "same".into()
         } else {
-            format!("{differ} differ from j2k")
-        })
+            format!("{differ} differ from j2k, {refused} refused")
+        };
+        Ok((text, decoded))
+    }
+
+    /// The number of files a decoder decodes, and their total of `sizes`.
+    fn of_decoded(sizes: &[f64], decoded: &[bool]) -> (usize, f64) {
+        let of: Vec<f64> = sizes
+            .iter()
+            .zip(decoded)
+            .filter_map(|(&size, &ok)| ok.then_some(size))
+            .collect();
+        (of.len(), of.iter().sum())
+    }
+
+    /// The time of decoder `reference` over that of decoder `at`, if both decode the same files;
+    /// NaN otherwise.
+    fn ratio(reference: Option<usize>, at: usize, decodes: &[Vec<bool>], medians: &[f64]) -> f64 {
+        reference
+            .filter(|&it| decodes[it] == decodes[at])
+            .map_or(f64::NAN, |it| medians[it] / medians[at])
     }
 
     fn cpu_model() -> String {
