@@ -80,3 +80,19 @@ pub(crate) fn marker_segment_payload<'a>(reader: &mut BitReader<'a>) -> Option<&
     let length = reader.read_u16()?.checked_sub(2)?;
     reader.read_bytes(length as usize)
 }
+
+/// What `parse` reads from the marker segment at `reader`, whose fields must fill the length it
+/// gives: they neither run into the segment that follows nor leave bytes.
+pub(crate) fn parse_marker_segment<'a, T>(
+    reader: &mut BitReader<'a>,
+    marker: &'static str,
+    parse: impl FnOnce(&mut BitReader<'a>) -> Result<T>,
+) -> Result<T> {
+    let payload = marker_segment_payload(reader).ok_or(MarkerError::ParseFailure(marker))?;
+    let mut fields = BitReader::new(payload);
+    let parsed = parse(&mut fields)?;
+    if !fields.at_end() {
+        return Err(MarkerError::ParseFailure(marker).into());
+    }
+    Ok(parsed)
+}

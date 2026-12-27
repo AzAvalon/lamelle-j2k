@@ -3,26 +3,23 @@
 use alloc::vec::Vec;
 
 use super::progression::read_component_index;
-use super::{QuantizationInfo, QuantizationStyle, StepSize, component_index_bytes};
+use super::{QuantizationInfo, QuantizationStyle, StepSize, parse_marker_segment};
 use crate::native::error::{MarkerError, Result};
 use crate::native::reader::BitReader;
 use crate::native::try_reserve_decode_elements;
 
 /// QCD marker (A.6.4).
 pub(crate) fn qcd_marker(reader: &mut BitReader<'_>) -> Result<QuantizationInfo> {
-    // Length.
-    let length = reader.read_u16().ok_or(MarkerError::ParseFailure("QCD"))?;
+    parse_marker_segment(reader, "QCD", qcd_fields)
+}
 
+fn qcd_fields(reader: &mut BitReader<'_>) -> Result<QuantizationInfo> {
     let sqcd_val = reader.read_byte().ok_or(MarkerError::ParseFailure("QCD"))?;
     let quantization_style = QuantizationStyle::from_u8(sqcd_val & 0x1F)
         .map_err(|_| MarkerError::ParseFailure("QCD"))?;
     let guard_bits = (sqcd_val >> 5) & 0x07;
 
-    let remaining_bytes = usize::from(
-        length
-            .checked_sub(3)
-            .ok_or(MarkerError::ParseFailure("QCD"))?,
-    );
+    let remaining_bytes = reader.tail().map_or(0, <[u8]>::len);
 
     let mut parameters =
         quantization_parameters(reader, quantization_style, remaining_bytes, "QCD")?;
@@ -33,8 +30,10 @@ pub(crate) fn qcd_marker(reader: &mut BitReader<'_>) -> Result<QuantizationInfo>
 
 /// QCC marker (A.6.5).
 pub(crate) fn qcc_marker(reader: &mut BitReader<'_>, csiz: u16) -> Result<(u16, QuantizationInfo)> {
-    let length = reader.read_u16().ok_or(MarkerError::ParseFailure("QCC"))?;
+    parse_marker_segment(reader, "QCC", |reader| qcc_fields(reader, csiz))
+}
 
+fn qcc_fields(reader: &mut BitReader<'_>, csiz: u16) -> Result<(u16, QuantizationInfo)> {
     let component_index =
         read_component_index(reader, csiz).ok_or(MarkerError::ParseFailure("QCC"))?;
 
@@ -43,13 +42,7 @@ pub(crate) fn qcc_marker(reader: &mut BitReader<'_>, csiz: u16) -> Result<(u16, 
         .map_err(|_| MarkerError::ParseFailure("QCC"))?;
     let guard_bits = (sqcc_val >> 5) & 0x07;
 
-    let component_index_size = component_index_bytes(csiz);
-    let remaining_bytes = length
-        .checked_sub(2)
-        .and_then(|remaining| remaining.checked_sub(component_index_size))
-        .and_then(|remaining| remaining.checked_sub(1))
-        .map(usize::from)
-        .ok_or(MarkerError::ParseFailure("QCC"))?;
+    let remaining_bytes = reader.tail().map_or(0, <[u8]>::len);
 
     let mut parameters =
         quantization_parameters(reader, quantization_style, remaining_bytes, "QCC")?;
