@@ -5,9 +5,11 @@
 use alloc::vec::Vec;
 use core::fmt;
 
+use crate::native::image::shared_sampling;
 use crate::native::j2c::capabilities::{
     CapabilityMarkerError, CapabilityMarkerState, Htj2kCapabilities,
 };
+use crate::native::j2c::codestream::samples_in;
 use crate::native::{MAX_J2K_SPEC_COMPONENTS, MAX_J2K_TILE_COUNT};
 
 const MARKER_SOC: u8 = 0x4F;
@@ -284,11 +286,7 @@ fn inspect_main_header(input: &[u8]) -> Result<InspectedMainHeader, J2kCodestrea
         image_size: siz.dimensions,
         tile_origin: siz.tile_origin,
         tile_size: siz.tile_size,
-        output_sampling: crate::native::image::shared_sampling(
-            siz.component_info
-                .iter()
-                .map(|component| (component.x_rsiz, component.y_rsiz)),
-        ),
+        output_sampling: output_sampling(&siz.component_info),
     };
     Ok(InspectedMainHeader {
         cod,
@@ -307,6 +305,15 @@ fn inspect_main_header(input: &[u8]) -> Result<InspectedMainHeader, J2kCodestrea
         },
         htj2k,
     })
+}
+
+/// The sampling of the grid that decodes write (see [`shared_sampling`]).
+fn output_sampling(components: &[J2kCodestreamComponentHeader]) -> (u8, u8) {
+    shared_sampling(
+        components
+            .iter()
+            .map(|component| (component.x_rsiz, component.y_rsiz)),
+    )
 }
 
 fn map_capability_error(error: CapabilityMarkerError) -> J2kCodestreamHeaderError {
@@ -483,6 +490,15 @@ fn parse_siz(payload: &[u8]) -> Result<ParsedSiz, J2kCodestreamHeaderError> {
             signed: ssiz & 0x80 != 0,
             x_rsiz,
             y_rsiz,
+        });
+    }
+    // As the decoder's own check (`SizeData::is_empty_image`)
+    let (step_x, step_y) = output_sampling(&component_info);
+    if samples_in(geometry.x_origin, geometry.x_size, step_x.into()) == 0
+        || samples_in(geometry.y_origin, geometry.y_size, step_y.into()) == 0
+    {
+        return Err(J2kCodestreamHeaderError::InvalidSiz {
+            what: "image area holds no sample of its components",
         });
     }
 

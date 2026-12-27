@@ -63,7 +63,10 @@ pub(crate) fn apply_reduction_to_size(size_data: &mut SizeData, levels: u8) -> R
         .y_resolution_shrink_factor
         .checked_mul(resolution_shrink_factor)
         .ok_or(ValidationError::InvalidDimensions)?;
-    size_data.checked_image_width()?;
-    size_data.checked_image_height()?;
+    if size_data.is_empty_image()? {
+        bail!(DecodingError::UnsupportedFeature(
+            "image has no samples at the requested reduction",
+        ));
+    }
     Ok(())
 }

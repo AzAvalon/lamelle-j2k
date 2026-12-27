@@ -6,7 +6,7 @@ use super::super::build::SubBandType;
 use crate::native::error::{Result, ValidationError, err};
 
 mod size;
-pub(crate) use size::{ComponentSizeInfo, SizeData};
+pub(crate) use size::{ComponentSizeInfo, SizeData, samples_in};
 
 #[derive(Debug)]
 pub(crate) struct Header<'a> {

@@ -132,7 +132,8 @@ impl Decoder {
     /// # Errors
     /// When the image is invalid or unsupported, larger than the [`Limits`], `reduce` is deeper
     /// than the image's levels ([`Header::reductions`]), or `out` or `stride` is too small;
-    /// [`Error::Unsupported`] for a [`ColorConversion`] the image cannot take.
+    /// [`Error::Unsupported`] for a [`ColorConversion`] the image cannot take, or a reduction that
+    /// leaves no sample (an image of one pixel between those of the reduced picture).
     pub fn decode_into(
         &mut self,
         data: &[u8],
