@@ -9,14 +9,18 @@ cargo build --release -p lamelle-j2k-bench
 target/release/lamelle-j2k-bench run --corpus aperio=<dir of .j2k files> --rounds 9 --reps 5 --out out
 ```
 
-Each measurement is a child process pinned by the caller (`taskset`), two warm-up passes then
+Each measurement is a child process pinned by the caller (`taskset`), one untimed decode of each file (to keep those the decoder reads), two warm-up passes then
 `--reps` timed passes over every file of the corpus, the median kept; each round runs every
 decoder once, in rotating order, and the median of the rounds is reported. Before timing, each
 decoder's samples are compared with j2k's: lamelle-j2k must be identical.
 
 The row `lamelle-j2k` runs AVX2 at best on x86-64 (`LAMELLE_J2K_SIMD=avx2`), as the crate does
-without its feature `avx512`, and `lamelle-j2k-scalar` the scalar code. `--decoders
-lamelle-j2k-avx512` times the AVX-512 kernels; on a processor without AVX-512 it measures AVX2.
+without its feature `avx512`, and `lamelle-j2k-scalar` the scalar code. `lamelle-j2k-avx512`
+times the AVX-512 kernels, in every run on a processor that lamelle-j2k uses them on; on another, a
+run that names it says that it is skipped. Each row records its processor (`cpu`) and the
+instruction set that lamelle-j2k says it used (`level`): GitHub's processors change from run to
+run, so some runs have rows of AVX-512 and others do not. A pull request's report has a kernel
+`avx512` too, where both builds have it.
 
 `results/aws/` holds the cells of the runs on AWS EC2 m6a.2xlarge (AMD EPYC 7R13) and m7g.2xlarge
 (Graviton3).
@@ -44,13 +48,11 @@ decoders are not built for WebAssembly (OpenJPEG is C). Results go to `BENCH_WAS
 
 ## The site
 
-`pages/` and `ci/` are the benchmark site and the script that builds it. A run writes
-`summary.json` (the rows the site reads: `lib`, `slide` (the corpus), `scenario`, `variant`, and
-the metrics `ms_per_tile`, `mb_per_s`, `x_vs_j2k` and `rss_peak_mib`); a row's scenario names the
-scale and the processor family (`1/1 x86_64`, `1/4 aarch64`, `1/8 wasm32`). `make bench-site`
-builds the site of `BENCH_OUT` alone in `target/site`, `make bench-preview` serves it, and
-`make rules` runs the script's tests. The corpora come from the prefix `codecs/j2k/` of the corpus
-bucket (`make pull-corpus`, with `R2_BUCKET` and the `AWS_*` variables).
+The history page and the page of one commit (`pages/`) show the runs that `ci/pages.py` stores.
+Each run keeps what its runners recorded (processor, compiler and flags, rounds and passes) and
+the versions of the other decoders from `Cargo.lock`. The pages show these in their section
+"Measurement setup", and "not recorded" for a run without them. Both open on x86-64; the address
+of a page keeps its filters.
 
 ## Pull requests
 

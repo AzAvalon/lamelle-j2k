@@ -6,9 +6,10 @@
 //!                         [--flags <text>] --out <dir>
 //!   lamelle-j2k-bench time --decoder <id> --dir <dir> --reduce <r> --reps <n>   (one measurement)
 //!   lamelle-j2k-bench external <id> -reps <n> [-reduce <r>] <files> | -fnv [-reduce <r>] <files>
+//!   lamelle-j2k-bench level      (the instruction set lamelle-j2k uses here)
 //!
-//! Every file of a corpus is in memory. A measurement is a child process: two warm-up passes, then
-//! `reps` timed passes, the median kept, and the child's peak memory. The parent runs `rounds`
+//! Every file of a corpus is in memory. A measurement is a child process: one untimed decode
+//! of each file, two warm-up passes, then `reps` timed passes, the median kept, and the child's peak memory. The parent runs `rounds`
 //! rounds, each decoder once per round, the order rotating, and keeps the median of the rounds.
 //!
 //! Before timing, each decoder's samples are compared with j2k's (the crate lamelle-j2k derives
@@ -75,8 +76,8 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
     })
 }
 
-/// Two warm-up passes, then `reps` timed passes over the files `decoder` decodes (the others are
-/// counted out): the median and the least pass in ms, the files decoded and their output bytes.
+/// One untimed decode of each file, two warm-up passes, then `reps` timed passes over the files
+/// `decoder` decodes (the others are counted out): the median and the least pass in ms, the files decoded and their output bytes.
 fn timed(
     decoder: &mut dyn Decode,
     all: &[Vec<u8>],
@@ -119,8 +120,9 @@ fn time(args: &[String]) -> Result<(), Error> {
     let all = read(&files(&dir)?)?;
     let (median, min, count, bytes) = timed(decoder(&id)?.as_mut(), &all, reduce, reps)?;
     println!(
-        "{median} {min} {} {count} {bytes}",
-        peak_mib().unwrap_or(f64::NAN)
+        "{median} {min} {} {count} {bytes} {}",
+        peak_mib().unwrap_or(f64::NAN),
+        level_of(&id)
     );
     Ok(())
 }
@@ -156,7 +158,17 @@ fn external(args: &[String]) -> Result<(), Error> {
     let (median, _, count, _) = timed(decoder.as_mut(), &all, reduce, reps.ok_or(USAGE)?)?;
     println!("median_ms={median}");
     println!("files={count}");
+    println!("level={}", level_of(id));
     Ok(())
+}
+
+/// The instruction set of a decoder in this process: lamelle-j2k says it, the others do not.
+fn level_of(id: &str) -> &'static str {
+    if id.contains("lamelle") {
+        lamelle_j2k::simd_level()
+    } else {
+        "-"
+    }
 }
 
 fn main() -> std::process::ExitCode {
@@ -165,11 +177,15 @@ fn main() -> std::process::ExitCode {
     let result = match args.get(1).map(String::as_str) {
         Some("time") => time(&args).map(|()| true),
         Some("external") => external(&args).map(|()| true),
+        Some("level") => {
+            println!("{}", lamelle_j2k::simd_level());
+            Ok(true)
+        }
         #[cfg(not(target_family = "wasm"))]
         Some("run") => native::run(&args),
         #[cfg(not(target_family = "wasm"))]
         Some("spin") => native::spin(&args).map(|()| true),
-        _ => Err("usage: lamelle-j2k-bench run|time|external|spin (see the source)".into()),
+        _ => Err("usage: lamelle-j2k-bench run|time|external|level|spin (see the source)".into()),
     };
     match result {
         Ok(true) => ExitCode::SUCCESS,
@@ -310,6 +326,7 @@ mod native {
         // the scenario of the rows names the scale and the processor family
         let platform = arg(args, "--scenario").unwrap_or_else(|| std::env::consts::ARCH.into());
         let mut rows = Vec::new();
+        let cpu = cpu_model().replace('"', "");
         std::fs::create_dir_all(&out)?;
         let exe = std::env::current_exe()?;
         let mut ok = true;
@@ -320,13 +337,22 @@ mod native {
             "# JPEG 2000, {}\n\n{flags}\n\n| corpus | reduce | decoder | ms/tile | MB/s | x j2k | x OpenJPEG | parity vs j2k |\n|---|---|---|---|---|---|---|---|\n",
             cpu_model()
         );
+        let has_avx512 = lamelle_j2k::simd_level() == "avx512";
+        if !has_avx512
+            && only
+                .as_ref()
+                .is_some_and(|only| only.iter().any(|x| x == AVX512))
+        {
+            eprintln!("{AVX512}: skipped, lamelle-j2k does not use AVX-512 on this processor");
+        }
         let own: Vec<(&str, Option<&str>)> = DECODERS
             .iter()
             .copied()
             .filter(|(id, _)| match &only {
                 Some(only) => only.iter().any(|x| x == id),
-                None => *id != AVX512 && !id.starts_with("ycbcr-"),
+                None => !id.starts_with("ycbcr-"),
             })
+            .filter(|(id, _)| *id != AVX512 || has_avx512)
             .collect();
         let tables = lamelle_j2k_bench::ycbcr::YcbcrTables::openslide();
         for (name, dir) in &corpora {
@@ -393,6 +419,8 @@ mod native {
                     parities.push(parity);
                 }
                 let mut times = vec![Vec::new(); ids.len()];
+                // the instruction set each decoder says it used
+                let mut levels = vec!["-".to_string(); ids.len()];
                 let mut peaks = vec![0.0_f64; ids.len()];
                 let mut mins = vec![f64::INFINITY; ids.len()];
                 let mut megabytes = vec![f64::NAN; ids.len()];
@@ -420,6 +448,9 @@ mod native {
                             }
                             String::from_utf8(output.stdout)?
                         };
+                        if let Some(level) = line.split_whitespace().nth(5) {
+                            levels[at] = level.into();
+                        }
                         let values: Vec<f64> = line
                             .split_whitespace()
                             .map(|it| it.parse::<f64>().unwrap_or(f64::NAN))
@@ -458,6 +489,8 @@ mod native {
                     rows.push(row(&Row {
                         id,
                         command: command.is_some(),
+                        cpu: &cpu,
+                        level: &levels[at],
                         corpus: name,
                         scenario: &format!("{} {platform}", fraction(reduce)),
                         files: data.len(),
@@ -514,6 +547,8 @@ mod native {
     /// A cell of the run, for one decoder.
     struct Row<'a> {
         id: &'a str,
+        cpu: &'a str,
+        level: &'a str,
         command: bool,
         corpus: &'a str,
         scenario: &'a str,
@@ -550,8 +585,8 @@ mod native {
             None => (cell.id, "plain"),
         };
         let head = format!(
-            r#""lib":"{lib}","decoder":"{}","slide":"{}","scenario":"{}","storage":"mem","variant":"{variant}","threads":1,"pass":"warm""#,
-            cell.id, cell.corpus, cell.scenario
+            r#""lib":"{lib}","decoder":"{}","slide":"{}","scenario":"{}","storage":"mem","variant":"{variant}","cpu":"{}","level":"{}","threads":1,"pass":"warm""#,
+            cell.id, cell.corpus, cell.scenario, cell.cpu, cell.level
         );
         let check = cell.pixels.replace('"', "");
         if !cell.per_file.is_finite() {
@@ -607,7 +642,12 @@ mod native {
             .find_map(|it| it.strip_prefix("files="))
             .and_then(|it| it.trim().parse().ok())
             .unwrap_or(files.len());
-        Ok(format!("{ms} {ms} NaN {count} NaN"))
+        // `level=<level>`: the instruction set, if the command says it
+        let level = text
+            .lines()
+            .find_map(|it| it.strip_prefix("level="))
+            .map_or("-", str::trim);
+        Ok(format!("{ms} {ms} NaN {count} NaN {level}"))
     }
 
     fn external_parity(
