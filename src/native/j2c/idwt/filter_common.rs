@@ -34,36 +34,48 @@ pub(super) fn periodic_symmetric_extension_right(
     }
 }
 
-/// Equation (F-5) of the reversible 5-3 synthesis on integer-valued samples:
-/// `s - floor((left + right + 2) / 4)`, computed in integer arithmetic.
-///
-/// The `f32` decode path holds integer-valued 5-3 coefficients, so integer
-/// operations give the exact result without floor or fused multiply-add
-/// instructions. Baseline x86-64 has neither, and each is a library call
-/// there.
+/// `term.floor()` without a floor instruction, which baseline x86-64 lacks: there it is a library
+/// call.
 #[allow(
     clippy::inline_always,
     clippy::cast_possible_truncation,
     clippy::cast_precision_loss,
-    reason = "inlined into the scalar 5-3 lifting loops; integer-valued f32 samples convert to i64 exactly, and the lifted sample is integer-valued in the same f32 range"
+    reason = "inlined into the scalar 5-3 lifting loops; the cast is only used below 2^23, where the whole part converts exactly"
+)]
+#[inline(always)]
+fn floor_term(term: f32) -> f32 {
+    // From this magnitude on, every f32 is a whole number.
+    const WHOLE: f32 = (1 << 23) as f32;
+    let whole = term as i32 as f32;
+    if term.abs() < WHOLE {
+        whole - f32::from(u8::from(whole > term))
+    } else {
+        term
+    }
+}
+
+/// Equation (F-5) of the reversible 5-3 synthesis, `s - floor((left + right + 2) / 4)`.
+///
+/// The neighbours are summed as `f32`, as the vector lanes do, so that a row's last samples get
+/// the lanes' values also where a sum is rounded: large coefficients of a quantized component.
+#[allow(
+    clippy::inline_always,
+    reason = "inlined into the scalar 5-3 lifting loops"
 )]
 #[inline(always)]
 pub(super) fn reversible_53_predict(s: f32, left: f32, right: f32) -> f32 {
-    s - ((left as i64 + right as i64 + 2) >> 2) as f32
+    s - floor_term((left + right + 2.0) * 0.25)
 }
 
-/// Equation (F-6) of the reversible 5-3 synthesis on integer-valued samples:
-/// `s + floor((left + right) / 2)`, computed in integer arithmetic as
+/// Equation (F-6) of the reversible 5-3 synthesis, `s + floor((left + right) / 2)`, computed as
 /// [`reversible_53_predict`] is.
 #[allow(
     clippy::inline_always,
-    clippy::cast_possible_truncation,
-    clippy::cast_precision_loss,
-    reason = "inlined into the scalar 5-3 lifting loops; integer-valued f32 samples convert to i64 exactly, and the lifted sample is integer-valued in the same f32 range"
+    reason = "inlined into the scalar 5-3 lifting loops"
 )]
 #[inline(always)]
 pub(super) fn reversible_53_update(s: f32, left: f32, right: f32) -> f32 {
-    s + ((left as i64 + right as i64) >> 1) as f32
+    s + floor_term((left + right) * 0.5)
 }
 
 #[allow(
