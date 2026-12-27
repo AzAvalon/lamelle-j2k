@@ -298,7 +298,7 @@ make bench-wasm
 read access to the bucket and the `AWS_*` variables) into `CORPUS_DIR`; `make bench` runs the
 benchmark on core `BENCH_CPU` (9 rounds of 5 passes, the settings of this page) and writes
 `cells.tsv`, `results.md` and `summary.json` to `target/bench`. `make bench-wasm` runs lamelle-j2k
-(with simd128, with relaxed-simd and without SIMD), j2k 0.15 and petunia-jpeg2000 built for
+(with simd128, with relaxed-simd and without SIMD), j2k 0.15.0 and petunia-jpeg2000 built for
 WebAssembly under Node.js 24 (it needs `node` 24 or newer); OpenJPEG is C and is not built for
 wasm32.
 To use directories of your own: `make bench CORPUS_DIR=<a directory of directories of .j2k files>`.
