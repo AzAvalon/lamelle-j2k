@@ -1,5 +1,5 @@
-//! The pixels against j2k 0.15, from which this crate derives: every fixture, every reduction the
-//! image has, 8-bit and 16-bit buffers, padded rows, regions.
+//! The pixels against j2k 0.15.1 (this crate derives from 0.15.0): every fixture, every reduction
+//! the image has, 8-bit and 16-bit buffers, padded rows, regions.
 #![cfg(not(target_family = "wasm"))]
 #![allow(clippy::unwrap_used)]
 
