@@ -240,3 +240,109 @@ impl Lcg {
         u32::try_from((self.0 >> 33) % u64::from(bound)).unwrap()
     }
 }
+
+/// A marker segment: its code, its length and its contents.
+pub fn segment(code: u8, contents: &[u8]) -> Vec<u8> {
+    let length = u16::try_from(contents.len() + 2).unwrap();
+    [&[0xFF, code][..], &length.to_be_bytes(), contents].concat()
+}
+
+/// A valid codestream without coefficients: its packets are bytes of zero, "empty packet" each.
+/// The samples of its picture are all half of their range (of the components it has samples of).
+#[derive(Clone)]
+pub struct Empty {
+    /// The far corner of the image on the reference grid, and its near one.
+    pub extent: (u32, u32),
+    pub origin: (u32, u32),
+    pub tile: (u32, u32),
+    pub tile_origin: (u32, u32),
+    /// The step of each component's samples on the grid.
+    pub sampling: Vec<(u8, u8)>,
+    pub levels: u8,
+    pub layers: u16,
+    /// 9/7 instead of 5/3, HT blocks instead of classic ones.
+    pub lossy: bool,
+    pub ht: bool,
+    /// One byte for each resolution; none for the largest precincts.
+    pub precincts: Vec<u8>,
+    /// Marker segments before COD, and after the main header's last.
+    pub before_cod: Vec<u8>,
+    pub after_qcd: Vec<u8>,
+    /// Marker segments of each tile-part, and its bytes of packets.
+    pub in_tile_part: Vec<u8>,
+    pub packets: usize,
+}
+
+impl Default for Empty {
+    fn default() -> Self {
+        Self {
+            extent: (8, 8),
+            origin: (0, 0),
+            tile: (8, 8),
+            tile_origin: (0, 0),
+            sampling: vec![(1, 1)],
+            levels: 1,
+            layers: 1,
+            lossy: false,
+            ht: false,
+            precincts: Vec::new(),
+            before_cod: Vec::new(),
+            after_qcd: Vec::new(),
+            in_tile_part: Vec::new(),
+            packets: 64,
+        }
+    }
+}
+
+impl Empty {
+    /// The contents of the COD segment.
+    pub fn cod(&self) -> Vec<u8> {
+        let mut cod = vec![u8::from(!self.precincts.is_empty()), 0];
+        cod.extend(self.layers.to_be_bytes());
+        let style = if self.ht { 0x40 } else { 0 };
+        cod.extend([0, self.levels, 4, 4, style, u8::from(!self.lossy)]);
+        cod.extend(&self.precincts);
+        cod
+    }
+
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut siz = vec![if self.ht { 0x40 } else { 0 }, 0];
+        for (x, y) in [self.extent, self.origin, self.tile, self.tile_origin] {
+            siz.extend(x.to_be_bytes());
+            siz.extend(y.to_be_bytes());
+        }
+        siz.extend(u16::try_from(self.sampling.len()).unwrap().to_be_bytes());
+        for &(x, y) in &self.sampling {
+            siz.extend([7, x, y]);
+        }
+        let mut out = vec![0xFF, 0x4F];
+        out.extend(segment(0x51, &siz));
+        if self.ht {
+            out.extend(segment(0x50, &[0, 2, 0, 0, 0, 0]));
+        }
+        out.extend(&self.before_cod);
+        out.extend(segment(0x52, &self.cod()));
+        let qcd = if self.lossy {
+            vec![2 << 5 | 1, 8 << 3, 0]
+        } else {
+            let bands = 1 + 3 * usize::from(self.levels);
+            [&[2 << 5][..], &vec![9 << 3; bands]].concat()
+        };
+        out.extend(segment(0x5C, &qcd));
+        out.extend(&self.after_qcd);
+        let across = (self.extent.0 - self.tile_origin.0).div_ceil(self.tile.0);
+        let down = (self.extent.1 - self.tile_origin.1).div_ceil(self.tile.1);
+        let length = 14 + self.in_tile_part.len() + self.packets;
+        for index in 0..across * down {
+            out.extend([0xFF, 0x90, 0, 10]);
+            out.extend(u16::try_from(index).unwrap().to_be_bytes());
+            out.extend(u32::try_from(length).unwrap().to_be_bytes());
+            out.extend([0, 1]);
+            out.extend(&self.in_tile_part);
+            out.extend([0xFF, 0x93]);
+            out.extend(std::iter::repeat_n(0, self.packets));
+        }
+        out.extend([0xFF, 0xD9]);
+        out
+    }
+}

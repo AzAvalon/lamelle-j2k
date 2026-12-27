@@ -4,6 +4,7 @@
 
 mod common;
 
+use common::{Empty, segment};
 use std::path::PathBuf;
 
 fn write(target: &str, name: &str, bytes: &[u8]) {
@@ -96,4 +97,79 @@ fn seeds() {
     ]
     .concat();
     write("reuse", "cut-rgb8-then-gray8", &cut);
+    // headers made by hand (tests/crafted.rs): no sample at all, none at a reduction, a component
+    // without any, the end of the reference grid, tiles of tiny precincts, progression changes
+    let end = u32::MAX - 15;
+    let subsampled = vec![(1, 1), (2, 2), (2, 2)];
+    let crafted = [
+        (
+            "no-samples",
+            Empty {
+                origin: (1, 1),
+                extent: (2, 2),
+                sampling: vec![(4, 4)],
+                ..Empty::default()
+            },
+        ),
+        (
+            "no-samples-reduced",
+            Empty {
+                origin: (1, 1),
+                extent: (2, 2),
+                ht: true,
+                ..Empty::default()
+            },
+        ),
+        (
+            "empty-component",
+            Empty {
+                origin: (1, 1),
+                extent: (2, 2),
+                sampling: subsampled.clone(),
+                ..Empty::default()
+            },
+        ),
+        (
+            "end-of-grid",
+            Empty {
+                origin: (end, end),
+                extent: (u32::MAX, u32::MAX),
+                tile: (64, 64),
+                tile_origin: (end - 16, end - 16),
+                sampling: subsampled,
+                lossy: true,
+                ..Empty::default()
+            },
+        ),
+        (
+            "tiny-precincts",
+            Empty {
+                extent: (256, 256),
+                tile: (64, 64),
+                levels: 5,
+                precincts: vec![0, 0x11, 0x11, 0x11, 0x11, 0x11],
+                packets: 9,
+                ..Empty::default()
+            },
+        ),
+        (
+            "progression-changes",
+            Empty {
+                before_cod: segment(0x5F, &[0, 0, 0, 255, 33, 255, 0, 0, 0, 0, 1, 2, 1, 4]),
+                after_qcd: segment(0x57, &[0, 2, 1, 1]),
+                ..Empty::default()
+            },
+        ),
+    ];
+    for (name, stream) in crafted {
+        let data = stream.bytes();
+        write("header", name, &data);
+        for (mode, byte) in [("whole", 0), ("reduced-wide", 0x11)] {
+            write(
+                "decode",
+                &format!("{name}-{mode}"),
+                &[&[byte], &data[..]].concat(),
+            );
+        }
+    }
 }
