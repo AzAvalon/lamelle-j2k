@@ -14,6 +14,8 @@ use super::{
 
 use core::ops::Range;
 
+use crate::native::j2c::codestream::{QuantizationStyle, WaveletTransform};
+
 mod classic;
 mod ht;
 mod pending;
@@ -82,6 +84,59 @@ pub(crate) fn decode_component_tile_bit_planes<'a>(
     reason = "this codec boundary keeps geometry, state buffers, and validated options explicit without allocation or indirection"
 )]
 pub(super) fn decode_sub_band_bitplanes(
+    sub_band_idx: usize,
+    resolution: u8,
+    component_info: &ComponentInfo,
+    tile_ctx: &mut TileDecodeContext,
+    storage: &mut DecompositionStorage<'_>,
+    header: &Header<'_>,
+    ht_decoder: &mut Option<&mut dyn HtCodeBlockDecoder>,
+    cpu_decode_parallelism: CpuDecodeParallelism,
+    profile_enabled: bool,
+) -> Result<()> {
+    decode_sub_band_blocks(
+        sub_band_idx,
+        resolution,
+        component_info,
+        tile_ctx,
+        storage,
+        header,
+        ht_decoder,
+        cpu_decode_parallelism,
+        profile_enabled,
+    )?;
+    if component_info.wavelet_transform() == WaveletTransform::Reversible53
+        && component_info.quantization_info.quantization_style != QuantizationStyle::NoQuantization
+    {
+        let coefficients = storage.sub_bands[sub_band_idx].coefficients.clone();
+        round_to_integers(&mut storage.coefficients[coefficients]);
+    }
+    Ok(())
+}
+
+/// Rounds the coefficients of a 5/3 component with quantization, which are fractions. The 5/3
+/// filters and the colour transform are made for whole numbers: some of their routes work on
+/// integers and others on `f32`, which would give a region other samples than the whole image.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    reason = "the cast is only used below 2^23, where the whole part converts exactly"
+)]
+fn round_to_integers(coefficients: &mut [f32]) {
+    // From this magnitude on, every f32 is a whole number.
+    const WHOLE: f32 = (1 << 23) as f32;
+    for value in coefficients {
+        if value.abs() < WHOLE {
+            *value = (*value + 0.5_f32.copysign(*value)) as i32 as f32;
+        }
+    }
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "this codec boundary keeps geometry, state buffers, and validated options explicit without allocation or indirection"
+)]
+fn decode_sub_band_blocks(
     sub_band_idx: usize,
     resolution: u8,
     component_info: &ComponentInfo,
