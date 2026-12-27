@@ -12,6 +12,7 @@ use super::ht_block_decode;
 use super::roi::{roi_required_output_margin, tile_intersects_output_region};
 use super::tag_tree::TagNode;
 use super::tile::{ComponentTile, ParsedTiles, ResolutionTile, Tile};
+use super::work::StructureWork;
 use super::{ComponentData, bitplane, build, idwt, mct, segment, tile};
 use crate::native::error::{ColorError, DecodingError, Result, TileError, ValidationError, bail};
 use crate::native::j2c::segment::MAX_BITPLANE_COUNT;
@@ -281,6 +282,8 @@ fn decode_parsed_tiles<'a>(
 
     // Under Auto, the tiles may decode at once on worker contexts. On any
     // failure the loop below decodes every tile again, in order.
+
+    storage.structure_work = StructureWork::for_decode(header, tiles)?;
 
     let decoded_by_workers = false;
 

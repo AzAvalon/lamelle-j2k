@@ -239,14 +239,20 @@ impl DecompositionAllocationPlan {
         checked_include_elements::<TagNode>(total_bytes, roots)
     }
 
-    /// Reject a logically impossible request before walking every precinct.
-    fn validate_minimum_live_workspace(&self, idwt_workspace_elements: usize) -> Result<()> {
-        let mut total_bytes = self.retained_baseline_bytes;
-        checked_include_elements::<u8>(&mut total_bytes, self.record_counts().checked_bytes()?)?;
+    /// The records of the tile's packets: those it builds and those it only parses.
+    fn packet_structure_bytes(&self) -> Result<usize> {
+        let mut total_bytes = self.record_counts().checked_bytes()?;
         checked_include_elements::<Layer>(&mut total_bytes, self.parse_only_layers)?;
         checked_include_elements::<CodeBlock>(&mut total_bytes, self.parse_only_code_blocks)?;
         checked_include_elements::<TagNode>(&mut total_bytes, self.parse_only_tag_tree_nodes)?;
         self.include_unbuilt_precincts(&mut total_bytes)?;
+        Ok(total_bytes)
+    }
+
+    /// Reject a logically impossible request before walking every precinct.
+    fn validate_minimum_live_workspace(&self, idwt_workspace_elements: usize) -> Result<()> {
+        let mut total_bytes = self.retained_baseline_bytes;
+        checked_include_elements::<u8>(&mut total_bytes, self.packet_structure_bytes()?)?;
         checked_include_elements::<f32>(&mut total_bytes, self.coefficient_storage_capacity())?;
         if self.exact_integer_decode {
             checked_include_elements::<i64>(&mut total_bytes, self.coefficient_storage_len())?;
@@ -382,6 +388,9 @@ pub(super) fn prepare_decomposition_storage(
         // A selection always comes with the ROI plan it was made from.
         selection.and(storage.roi_plan.as_ref()),
     )?;
+    storage
+        .structure_work
+        .charge(plan.packet_structure_bytes()?)?;
 
     // Capacity retention must never make a smaller valid tile fail in a later
     // phase. Keep exact/current-size buffers, discard stale excess, and start

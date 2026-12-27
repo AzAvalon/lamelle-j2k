@@ -194,6 +194,15 @@ impl TilePart<'_> {
             Self::Separated(part) => part.headers.iter().map(len).sum(),
         }
     }
+
+    /// The bytes of packet headers and packet data this tile part has left to read.
+    pub(crate) fn packet_bytes(&self) -> usize {
+        let body = match self {
+            Self::Merged(_) => 0,
+            Self::Separated(part) => part.body.tail().map_or(0, <[u8]>::len),
+        };
+        self.packet_header_bytes() + body
+    }
 }
 
 /// Reference-grid bounds of a tile, clipped to the image area.
