@@ -71,6 +71,11 @@ impl StructureWork {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn built_kib(&self) -> usize {
+        self.built_kib.load(Ordering::Relaxed)
+    }
+
     /// Count `bytes` of records, or of work that takes as long, or refuse the image.
     pub(crate) fn charge(&self, bytes: usize) -> Result<()> {
         let kib = bytes.div_ceil(1024);
