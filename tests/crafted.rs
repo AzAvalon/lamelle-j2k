@@ -237,6 +237,27 @@ fn thousands_of_tiles_of_tiny_precincts() {
     assert!(out.iter().all(|&it| it == 128));
 }
 
+/// The precincts and code-blocks of a tile without packets change nothing: the samples are those of
+/// zero coefficients, at every reduction.
+#[test]
+fn tiny_precincts_without_packets() {
+    let blank = Empty {
+        extent: (2048 * 4, 1024 * 15),
+        tile: (2048, 1024),
+        levels: 5,
+        layers: 32,
+        precincts: [&[0][..], &[0x11; 5]].concat(),
+        packets: 0,
+        ..Empty::default()
+    };
+    let data = blank.bytes();
+    let mut decoder = Decoder::new();
+    for reduce in [0, 3, 5] {
+        let (_, pixels) = common::decode(&mut decoder, &data, reduce, None, false, 0).unwrap();
+        assert!(pixels.iter().all(|&it| it == 128), "reduce {reduce}");
+    }
+}
+
 /// One progression change: all of an image's packets, in the order of COD.
 const EVERY_PACKET: [u8; 7] = [0, 0, 0, 255, 33, 255, 0];
 

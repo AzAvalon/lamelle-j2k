@@ -247,6 +247,28 @@ pub(crate) fn tile_rect(size_data: &SizeData, x_coord: u32, y_coord: u32) -> Int
 }
 
 impl Tile<'_> {
+    /// Without packets every coefficient is zero, whatever the precincts and code-blocks are:
+    /// take the largest, so that a header alone does not ask for the records of millions of them.
+    /// From j2k 0.15.1.
+    fn merge_blocks_without_packets(&mut self) {
+        let has_packets = self.tile_parts.iter().any(|part| {
+            part.packet_bytes() != 0 || part.skippable_packet_count().unwrap_or(0) != 0
+        });
+        if has_packets {
+            return;
+        }
+        self.num_layers = 1;
+        self.progression_changes.clear();
+        for component in &mut self.component_infos {
+            let parameters = &mut component.coding_style.parameters;
+            parameters.precinct_exponents.fill((15, 15));
+            parameters.code_block_width = 6;
+            parameters.code_block_height = 6;
+        }
+    }
+}
+
+impl Tile<'_> {
     fn new(idx: u32, header: &Header<'_>) -> Self {
         let size = &header.size_data;
         let rect = tile_rect(size, size.tile_x_coord(idx), size.tile_y_coord(idx));
@@ -344,6 +366,11 @@ pub(crate) fn parse<'a>(
         if main_header.strict && reader.read_marker()? != markers::EOC {
             bail!(MarkerError::Expected("EOC"));
         }
+    }
+
+    for tile in &mut tiles {
+        reader.check_cancelled()?;
+        tile.merge_blocks_without_packets();
     }
 
     reader.check_cancelled()?;
