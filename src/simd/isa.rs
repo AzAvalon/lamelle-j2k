@@ -73,8 +73,8 @@ impl Isa {
         matches!(Self::current(), Self::Avx512(_)) && super::tier1::available()
     }
 
-    #[allow(dead_code)] // used by the fuzz targets and the tests
-    pub(super) fn name(self) -> &'static str {
+    /// The value of `LAMELLE_J2K_SIMD` for it.
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Scalar => "scalar",
             #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]

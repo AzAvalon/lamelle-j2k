@@ -13,12 +13,13 @@ pub fn lib(id: &str) -> &str {
     id.split('@').next().unwrap_or(id)
 }
 
-/// Runs only where `--decoders` names it: AVX-512, on a processor that has it.
+/// Runs only where lamelle-j2k itself has its AVX-512 kernels.
 #[cfg(not(target_family = "wasm"))]
 pub const AVX512: &str = "lamelle-j2k-avx512";
 
 /// The decoders: id and the `LAMELLE_J2K_SIMD` cap of the child that times it (`avx2`: none but
-/// on x86). [`AVX512`] and the `ycbcr-*` ones run only when `--decoders` names them. On WebAssembly (where the bench binary is only an
+/// on x86). [`AVX512`] runs where the
+/// processor has it, the `ycbcr-*` ones only when `--decoders` names them. On WebAssembly (where the bench binary is only an
 /// external decoder) there is neither OpenJPEG, which is C, nor the `ycbcr-*` ones.
 #[cfg(not(target_family = "wasm"))]
 pub const DECODERS: [(&str, Option<&str>); 9] = [

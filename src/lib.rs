@@ -32,3 +32,15 @@ pub use header::{Header, read_header};
 pub use icc::icc_profile;
 pub use limits::Limits;
 pub use region::Region;
+
+/// The instruction set of the kernels in this process: `scalar`, `avx2`, `avx512`, `neon`
+/// or `simd128`. For the benchmarks: not part of
+/// the API.
+#[doc(hidden)]
+#[must_use]
+pub fn simd_level() -> &'static str {
+    #[cfg(feature = "simd")]
+    return simd::Isa::current().name();
+    #[cfg(not(feature = "simd"))]
+    "scalar"
+}
