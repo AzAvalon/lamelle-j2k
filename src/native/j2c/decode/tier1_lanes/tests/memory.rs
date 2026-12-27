@@ -68,49 +68,20 @@ fn small_tile_first() -> Vec<u8> {
     data
 }
 
-fn cases() -> Vec<Case> {
-    let case = |name, data, wide| Case {
+/// `data`, all of it at full size.
+fn case(name: &'static str, data: Vec<u8>, wide: bool) -> Case {
+    Case {
         name,
         data,
         wide,
         reduce: 0,
         region: None,
-    };
-    let region = Region {
-        x: 16,
-        y: 16,
-        width: 1000,
-        height: 230,
-    };
-    let tiles = small_tile_first();
-    let sixteen = noise((256, 192), 3, 16, 5, 0xFFFF);
-    alloc::vec![
-        case("RGB tiles", tiles.clone(), false),
-        Case {
-            region: Some(region),
-            ..case("RGB tiles, region", tiles.clone(), false)
-        },
-        Case {
-            reduce: 1,
-            ..case("RGB tiles, half", tiles, false)
-        },
-        // magnitudes that `f32` does not hold: the transforms run in integers
-        case("16-bit RGB", sixteen.clone(), true),
-        Case {
-            region: Some(Region {
-                x: 16,
-                y: 16,
-                width: 230,
-                height: 170,
-            }),
-            ..case("16-bit RGB, region", sixteen.clone(), true)
-        },
-        Case {
-            reduce: 1,
-            ..case("16-bit RGB, half", sixteen, true)
-        },
-        case("16-bit gray", noise((320, 256), 1, 16, 5, 0xFFFF), true),
-    ]
+    }
+}
+
+/// Magnitudes that `f32` does not hold: the transforms run in integers.
+fn sixteen_bit_rgb() -> Vec<u8> {
+    noise((256, 192), 3, 16, 5, 0xFFFF)
 }
 
 /// The samples of `case` with `isa` under `max_memory`.
@@ -153,63 +124,119 @@ fn decode(
     })
 }
 
-#[test]
-fn the_lanes_refuse_no_image_that_the_scalar_code_decodes() {
+/// The lanes refuse the case at no limit at which the scalar code decodes it. `case` runs only
+/// where there are lanes: Miri has none, and rejects the threads of the encoder.
+fn never_refused(case: impl FnOnce() -> Case) {
     if !available() {
         return;
     }
+    let case = &case();
     const MOST: usize = 64 << 20;
     // limits tried for each multiple of the least one, near it and past it
     const FINE: usize = 50;
     const COARSE: usize = 4;
-    let mut failures = Vec::new();
-    for case in cases() {
-        BLOCKS.set(0);
-        let expected = decode(&mut Decoder::new(), "scalar", &case, MOST);
-        assert!(expected.is_ok(), "{}: {:?}", case.name, expected.err());
-        assert!(decode(&mut Decoder::new(), "avx512", &case, MOST) == expected);
-        assert!(BLOCKS.get() > 0, "{}: the lanes decoded nothing", case.name);
-        // the least memory of the scalar code, to the byte
-        let (mut refused, mut least) = (0, MOST);
-        while least - refused > 1 {
-            let middle = refused.midpoint(least);
-            if decode(&mut Decoder::new(), "scalar", &case, middle).is_ok() {
-                least = middle;
-            } else {
-                refused = middle;
-            }
-        }
-        // From just under it to where the lanes fit with room to spare. A decoder that has
-        // decoded keeps memory, with that of the lanes, which must not count against it either;
-        // the scalar code may itself refuse the image for what it kept.
-        let again = |isa, limit| {
-            let mut decoder = Decoder::new();
-            decode(&mut decoder, isa, &case, MOST).unwrap();
-            decode(&mut decoder, isa, &case, limit)
-        };
-        let (mut first, mut last, mut count) = (usize::MAX, 0, 0);
-        let limits = (least - 2..least + 3)
-            .chain((least..least + least / 4).step_by(least / FINE))
-            .chain((least..5 * least).step_by(least / COARSE));
-        for limit in limits {
-            let scalar = if limit < least {
-                Err(Error::LimitExceeded)
-            } else {
-                expected.clone()
-            };
-            let lanes = decode(&mut Decoder::new(), "avx512", &case, limit);
-            let refused_again =
-                again("avx512", limit) != scalar && again("scalar", limit) == scalar;
-            if lanes != scalar || refused_again {
-                (first, last, count) = (first.min(limit), last.max(limit), count + 1);
-            }
-        }
-        if count > 0 {
-            failures.push(alloc::format!(
-                "{}: scalar needs {least}, the lanes differ at {count} limits from {first} to {last}",
-                case.name
-            ));
+    BLOCKS.set(0);
+    let expected = decode(&mut Decoder::new(), "scalar", case, MOST);
+    assert!(expected.is_ok(), "{}: {:?}", case.name, expected.err());
+    assert!(decode(&mut Decoder::new(), "avx512", case, MOST) == expected);
+    assert!(BLOCKS.get() > 0, "{}: the lanes decoded nothing", case.name);
+    // the least memory of the scalar code, to the byte
+    let (mut refused, mut least) = (0, MOST);
+    while least - refused > 1 {
+        let middle = refused.midpoint(least);
+        if decode(&mut Decoder::new(), "scalar", case, middle).is_ok() {
+            least = middle;
+        } else {
+            refused = middle;
         }
     }
-    assert!(failures.is_empty(), "{failures:#?}");
+    // From just under it to where the lanes fit with room to spare. A decoder that has
+    // decoded keeps memory, with that of the lanes, which must not count against it either;
+    // the scalar code may itself refuse the image for what it kept.
+    let again = |isa, limit| {
+        let mut decoder = Decoder::new();
+        decode(&mut decoder, isa, case, MOST).unwrap();
+        decode(&mut decoder, isa, case, limit)
+    };
+    let (mut first, mut last, mut count) = (usize::MAX, 0, 0);
+    let limits = (least - 2..least + 3)
+        .chain((least..least + least / 4).step_by(least / FINE))
+        .chain((least..5 * least).step_by(least / COARSE));
+    for limit in limits {
+        let scalar = if limit < least {
+            Err(Error::LimitExceeded)
+        } else {
+            expected.clone()
+        };
+        let lanes = decode(&mut Decoder::new(), "avx512", case, limit);
+        let refused_again = again("avx512", limit) != scalar && again("scalar", limit) == scalar;
+        if lanes != scalar || refused_again {
+            (first, last, count) = (first.min(limit), last.max(limit), count + 1);
+        }
+    }
+    assert!(
+        count == 0,
+        "{}: scalar needs {least}, the lanes differ at {count} limits from {first} to {last}",
+        case.name
+    );
+}
+
+#[test]
+fn rgb_tiles() {
+    never_refused(|| case("RGB tiles", small_tile_first(), false));
+}
+
+#[test]
+fn a_region_of_rgb_tiles() {
+    never_refused(|| Case {
+        region: Some(Region {
+            x: 16,
+            y: 16,
+            width: 1000,
+            height: 230,
+        }),
+        ..case("RGB tiles, region", small_tile_first(), false)
+    });
+}
+
+#[test]
+fn rgb_tiles_at_half_size() {
+    never_refused(|| Case {
+        reduce: 1,
+        ..case("RGB tiles, half", small_tile_first(), false)
+    });
+}
+
+#[test]
+fn rgb_of_16_bits() {
+    never_refused(|| case("16-bit RGB", sixteen_bit_rgb(), true));
+}
+
+#[test]
+fn a_region_of_rgb_of_16_bits() {
+    never_refused(|| Case {
+        region: Some(Region {
+            x: 16,
+            y: 16,
+            width: 230,
+            height: 170,
+        }),
+        ..case("16-bit RGB, region", sixteen_bit_rgb(), true)
+    });
+}
+
+#[test]
+fn rgb_of_16_bits_at_half_size() {
+    never_refused(|| Case {
+        reduce: 1,
+        ..case("16-bit RGB, half", sixteen_bit_rgb(), true)
+    });
+}
+
+#[test]
+fn gray_of_16_bits() {
+    never_refused(|| {
+        let data = noise((320, 256), 1, 16, 5, 0xFFFF);
+        case("16-bit gray", data, true)
+    });
 }

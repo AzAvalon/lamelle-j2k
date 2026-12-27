@@ -230,13 +230,13 @@ fn a_block_that_outlasts_the_others_is_left() {
     assert!((0..16).all(|block| batch.coefficients(block).is_some()));
 }
 
-/// A 512x384 colour image, enough code-blocks for the lanes.
+/// A 384x256 colour image, enough code-blocks for the lanes.
 fn encoded(random: &mut Random, lossy: bool) -> Vec<u8> {
     use j2k::{
         J2kLosslessEncodeOptions, J2kLosslessSamples, J2kLossyEncodeOptions, J2kLossySamples,
         encode_j2k_lossless, encode_j2k_lossy,
     };
-    let (width, height) = (512u32, 384u32);
+    let (width, height) = (384u32, 256u32);
     let pixels: Vec<u8> = (0..width * height * 3)
         .map(|at| {
             let smooth = (at / 3 % width / 7 + at / (3 * width) / 5) % 200;
@@ -335,52 +335,89 @@ fn a_region_of_interest_shifts_the_bit_planes() {
     }
 }
 
-#[test]
-fn whole_decodes_give_the_scalar_results_and_errors() {
+/// Decodes a good image with and without the lanes, then cut and corrupted copies of it. `reused`
+/// decodes them all with the lanes, after an image of the other kind.
+fn good_and_bad_files(lossy: bool) {
     if !available() {
         return;
     }
-    let mut random = Random(2);
+    let mut random = Random(2 + u64::from(lossy));
     let mut reused = Decoder::new();
-    for lossy in [false, true] {
-        let data = encoded(&mut random, lossy);
-        for reduce in 0..2 {
-            BLOCKS.set(0);
-            let scalar = decode(&mut Decoder::new(), "scalar", &data, reduce);
-            assert_eq!(BLOCKS.get(), 0);
-            assert!(scalar.is_ok(), "{lossy} {reduce} {:?}", scalar.err());
-            assert!(decode(&mut reused, "avx512", &data, reduce) == scalar);
-            assert!(BLOCKS.get() > 0, "the lanes decoded nothing");
+    let other = encoded(&mut random, !lossy);
+    assert!(decode(&mut reused, "avx512", &other, 0).is_ok());
+    let data = encoded(&mut random, lossy);
+    for reduce in 0..2 {
+        BLOCKS.set(0);
+        let scalar = decode(&mut Decoder::new(), "scalar", &data, reduce);
+        assert_eq!(BLOCKS.get(), 0);
+        assert!(scalar.is_ok(), "{reduce} {:?}", scalar.err());
+        assert!(decode(&mut reused, "avx512", &data, reduce) == scalar);
+        assert!(BLOCKS.get() > 0, "the lanes decoded nothing");
+    }
+    for round in 0..150 {
+        let mut bad = data.clone();
+        if round % 3 == 0 {
+            bad.truncate(random.below(data.len()));
         }
-        // cut and corrupted files
-        for round in 0..150 {
-            let mut bad = data.clone();
-            if round % 3 == 0 {
-                bad.truncate(random.below(data.len()));
+        for _ in 0..round % 7 {
+            if !bad.is_empty() {
+                let at = random.below(bad.len());
+                bad[at] = random.next().to_le_bytes()[0];
             }
-            for _ in 0..round % 7 {
-                if !bad.is_empty() {
-                    let at = random.below(bad.len());
-                    bad[at] = random.next().to_le_bytes()[0];
-                }
-            }
-            let scalar = decode(&mut Decoder::new(), "scalar", &bad, 0);
-            assert!(
-                decode(&mut reused, "avx512", &bad, 0) == scalar,
-                "round {round}"
-            );
         }
-        // the same memory limits refuse the same decodes
-        for shift in 16..28 {
-            for part in 0..4u64 {
-                let limits = Limits {
-                    max_memory: (1 << shift) + part * (1 << (shift - 2)),
-                    ..Limits::default()
-                };
-                let scalar = decode(&mut Decoder::with_limits(limits), "scalar", &data, 0);
-                let lanes = decode(&mut Decoder::with_limits(limits), "avx512", &data, 0);
-                assert!(lanes == scalar, "max_memory {}", limits.max_memory);
-            }
+        let scalar = decode(&mut Decoder::new(), "scalar", &bad, 0);
+        assert!(
+            decode(&mut reused, "avx512", &bad, 0) == scalar,
+            "round {round}"
+        );
+    }
+}
+
+#[test]
+fn lossless_files_give_the_scalar_results_and_errors() {
+    good_and_bad_files(false);
+}
+
+#[test]
+fn lossy_files_give_the_scalar_results_and_errors() {
+    good_and_bad_files(true);
+}
+
+/// The same memory limits refuse the same decodes.
+fn limits_refuse_the_same(lossy: bool) {
+    if !available() {
+        return;
+    }
+    let data = encoded(&mut Random(2), lossy);
+    let (mut refused, mut decoded) = (0, 0);
+    for shift in 16..28 {
+        for part in 0..4u64 {
+            let limits = Limits {
+                max_memory: (1 << shift) + part * (1 << (shift - 2)),
+                ..Limits::default()
+            };
+            let scalar = decode(&mut Decoder::with_limits(limits), "scalar", &data, 0);
+            let lanes = decode(&mut Decoder::with_limits(limits), "avx512", &data, 0);
+            assert!(lanes == scalar, "max_memory {}", limits.max_memory);
+            *if scalar.is_ok() {
+                &mut decoded
+            } else {
+                &mut refused
+            } += 1;
         }
     }
+    assert!(
+        refused > 0 && decoded > 0,
+        "{refused} refused, {decoded} decoded"
+    );
+}
+
+#[test]
+fn limits_refuse_the_same_lossless_decodes() {
+    limits_refuse_the_same(false);
+}
+
+#[test]
+fn limits_refuse_the_same_lossy_decodes() {
+    limits_refuse_the_same(true);
 }
