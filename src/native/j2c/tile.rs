@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use super::build::{PrecinctData, SubBandType};
+use super::build::SubBandType;
 use super::codestream::{
     ComponentInfo, Header, ProgressionChange, ProgressionOrder, SizeData, markers,
 };
@@ -369,7 +369,6 @@ pub(crate) enum TilePartEnd {
 /// A tile, instantiated to a specific component.
 #[derive(Debug, Copy, Clone)]
 pub(crate) struct ComponentTile<'a> {
-    pub(crate) tile: &'a Tile<'a>,
     /// The information of the component of the tile.
     pub(crate) component_info: &'a ComponentInfo,
     /// The rectangle of the component tile.
@@ -381,7 +380,7 @@ impl<'a> ComponentTile<'a> {
         clippy::similar_names,
         reason = "paired axis, subband, and marker names follow JPEG 2000 specification notation"
     )]
-    pub(crate) fn new(tile: &'a Tile<'a>, component_info: &'a ComponentInfo) -> Self {
+    pub(crate) fn new(tile: &Tile<'_>, component_info: &'a ComponentInfo) -> Self {
         let tile_rect = tile.rect;
 
         let rect = if component_info.size_info.horizontal_resolution == 1
@@ -407,7 +406,6 @@ impl<'a> ComponentTile<'a> {
         };
 
         ComponentTile {
-            tile,
             component_info,
             rect,
         }
@@ -584,15 +582,8 @@ impl<'a> ResolutionTile<'a> {
         u64::from(self.num_precincts_x()) * u64::from(self.num_precincts_y())
     }
 
-    /// Return an iterator over the data of the precincts in this resolution
-    /// tile.
-    pub(crate) fn precincts(&self) -> Option<impl Iterator<Item = PrecinctData>> {
-        self.precinct_grid().map(PrecinctGrid::iter)
-    }
-
-    /// The validated precinct grid of this resolution tile, whose precincts
-    /// [`Self::precincts`] lists in order and [`PrecinctGrid::rect_at`] finds
-    /// by index.
+    /// The precinct grid of this resolution tile, whose precincts
+    /// [`PrecinctGrid::rect_at`] finds by index.
     #[allow(
         clippy::similar_names,
         reason = "paired axis, subband, and marker names follow JPEG 2000 specification notation"
@@ -621,90 +612,6 @@ impl<'a> ResolutionTile<'a> {
         let ppx_pow2 = 1_u32 << ppx;
         let ppy_pow2 = 1_u32 << ppy;
 
-        let nl_minus_r = self
-            .component_tile
-            .component_info
-            .num_decomposition_levels()
-            - self.resolution;
-
-        let x_stride = 1_u64.checked_shl(u32::from(
-            self.precinct_exponent_x().checked_add(nl_minus_r)?,
-        ))?;
-        let y_stride = 1_u64.checked_shl(u32::from(
-            self.precinct_exponent_y().checked_add(nl_minus_r)?,
-        ))?;
-
-        let precinct_x_step = u64::from(
-            self.component_tile
-                .component_info
-                .size_info
-                .horizontal_resolution,
-        )
-        .checked_mul(x_stride)?;
-
-        let precinct_y_step = u64::from(
-            self.component_tile
-                .component_info
-                .size_info
-                .vertical_resolution,
-        )
-        .checked_mul(y_stride)?;
-        let precinct_grid_width = 1_u32.checked_shl(u32::from(self.precinct_exponent_x()))?;
-        let precinct_grid_height = 1_u32.checked_shl(u32::from(self.precinct_exponent_y()))?;
-
-        // These variables are used to map the start coordinates of each
-        // precinct _on the reference grid_. Remember that the first
-        // precinct in each row/column is at the start position of the tile
-        // which might not be a multiple of precinct exponent, but all subsequent
-        // precincts are at a multiple of the exponent.
-        let mut r_x = u64::from(self.component_tile.tile.rect.x0);
-        let mut r_y = u64::from(self.component_tile.tile.rect.y0);
-
-        // The second part of the condition in the formula in B.12.1.3. If it
-        // is divisible, then we can't take the x/y position of the tile
-        // as the start of the precinct, but instead have to advance to the
-        // next multiple.
-        if !r_x.is_multiple_of(precinct_x_step) && self.rect.x0.is_multiple_of(precinct_grid_width)
-        {
-            r_x = r_x.checked_next_multiple_of(precinct_x_step)?;
-        }
-
-        // Same as above.
-        if !r_y.is_multiple_of(precinct_y_step) && self.rect.y0.is_multiple_of(precinct_grid_height)
-        {
-            r_y = r_y.checked_next_multiple_of(precinct_y_step)?;
-        }
-
-        // A precinct's reference-grid stride can exceed u32 even though its
-        // only in-image position is zero (B.12). Validate the last emitted
-        // position before narrowing; an unused successor need not fit.
-        let positions_fit = |first: u64, step: u64, count: u32, end: u32| {
-            if count == 0 {
-                return Some(());
-            }
-            let last = if count == 1 {
-                first
-            } else {
-                first
-                    .checked_add(1)?
-                    .checked_next_multiple_of(step)?
-                    .checked_add(u64::from(count - 2).checked_mul(step)?)?
-            };
-            (last < u64::from(end)).then_some(())
-        };
-        positions_fit(
-            r_x,
-            precinct_x_step,
-            num_precincts_x,
-            self.component_tile.tile.rect.x1,
-        )?;
-        positions_fit(
-            r_y,
-            precinct_y_step,
-            num_precincts_y,
-            self.component_tile.tile.rect.y1,
-        )?;
-
         Some(PrecinctGrid {
             num_x: num_precincts_x,
             num_y: num_precincts_y,
@@ -712,10 +619,6 @@ impl<'a> ResolutionTile<'a> {
             ppy_pow2,
             x_start,
             y_start,
-            first_r_x: r_x,
-            first_r_y: r_y,
-            x_step: precinct_x_step,
-            y_step: precinct_y_step,
         })
     }
 
@@ -758,8 +661,6 @@ impl<'a> ResolutionTile<'a> {
 
 /// The precincts of one resolution tile: a grid of `num_x` by `num_y` cells
 /// of `ppx_pow2` by `ppy_pow2` sub-band samples from `(x_start, y_start)`.
-/// Each precinct's reference-grid position starts at the tile origin, aligned
-/// past it when the grid is, and steps by whole precinct strides.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PrecinctGrid {
     num_x: u32,
@@ -768,37 +669,17 @@ pub(crate) struct PrecinctGrid {
     ppy_pow2: u32,
     x_start: u32,
     y_start: u32,
-    first_r_x: u64,
-    first_r_y: u64,
-    x_step: u64,
-    y_step: u64,
 }
 
 impl PrecinctGrid {
-    /// Every precinct, row by row.
-    pub(crate) fn iter(self) -> impl Iterator<Item = PrecinctData> {
-        (0..self.num_y).flat_map(move |y| (0..self.num_x).map(move |x| self.cell(x, y)))
-    }
-
-    /// The first position, or the first aligned stride past it and whole
-    /// strides from there: [`ResolutionTile::precinct_grid`] checked that
-    /// every emitted position fits the tile.
-    fn position(first: u64, step: u64, index: u32) -> u64 {
-        if index == 0 {
-            first
-        } else {
-            (first + 1).next_multiple_of(step) + u64::from(index - 1) * step
-        }
-    }
-
     /// How many indices [`Self::rect_at`] accepts: it answers exactly the
     /// indices below this.
     pub(crate) fn rect_count(self) -> usize {
         usize::try_from(u64::from(self.num_x) * u64::from(self.num_y)).unwrap_or(usize::MAX)
     }
 
-    /// The rectangle of precinct `idx` alone, numbered row by row as
-    /// [`Self::iter`] lists them, or `None` past the last.
+    /// The rectangle of precinct `idx` alone, numbered row by row, or
+    /// `None` past the last.
     pub(crate) fn rect_at(self, idx: usize) -> Option<IntRect> {
         let columns = usize::try_from(self.num_x).ok()?;
         let x = u32::try_from(idx.checked_rem(columns)?).ok()?;
@@ -818,18 +699,5 @@ impl PrecinctGrid {
             x0.saturating_add(self.ppx_pow2),
             y0.saturating_add(self.ppy_pow2),
         )
-    }
-
-    #[allow(
-        clippy::cast_possible_truncation,
-        reason = "precinct_grid checked every emitted coordinate against the u32 tile endpoint"
-    )]
-    fn cell(self, x: u32, y: u32) -> PrecinctData {
-        PrecinctData {
-            r_x: Self::position(self.first_r_x, self.x_step, x) as u32,
-            r_y: Self::position(self.first_r_y, self.y_step, y) as u32,
-
-            idx: u64::from(self.num_x) * u64::from(y) + u64::from(x),
-        }
     }
 }

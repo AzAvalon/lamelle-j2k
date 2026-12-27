@@ -16,7 +16,8 @@ lamelle-j2k is derived from the j2k crates 0.15.0 (JPEG 2000 and HTJ2K in Rust):
   [licenses/hayro-LICENSE-APACHE](licenses/hayro-LICENSE-APACHE).
 
 From the same crates 0.15.1, under the same licence, come the budget of the packet structure of a
-decode and its constants (`src/native/j2c/work.rs`).
+decode and its constants (`src/native/j2c/work.rs`), and the walk over the packets of a tile
+(`src/native/j2c/progression.rs` and the files below it).
 
 The j2k crates are also the dev-dependency that makes the test fixtures (its encoder) and gives
 the reference pixels of the tests. It is not part of what this package distributes.

@@ -240,6 +240,7 @@ fn thousands_of_tiles_of_tiny_precincts() {
 /// One progression change: all of an image's packets, in the order of COD.
 const EVERY_PACKET: [u8; 7] = [0, 0, 0, 255, 33, 255, 0];
 
+/// Changes that give no new packet cost nothing: the image decodes as without them.
 #[test]
 fn a_hundred_thousand_progression_changes() {
     for order in 0..5 {
@@ -251,8 +252,10 @@ fn a_hundred_thousand_progression_changes() {
             after_qcd: segment(0x5F, &change.repeat(9000)).repeat(20),
             ..Empty::default()
         };
-        let refused = Decoder::new().decode_into(&changed.bytes(), 0, &mut [0; 64], 8);
-        assert_eq!(refused.unwrap_err(), Error::LimitExceeded, "order {order}");
+        let mut out = [0; 64];
+        let decoded = Decoder::new().decode_into(&changed.bytes(), 0, &mut out, 8);
+        assert!(decoded.is_ok(), "order {order}: {decoded:?}");
+        assert!(out.iter().all(|&it| it == 128), "order {order}: {out:?}");
     }
 }
 
