@@ -51,8 +51,8 @@ thiserror = { version = "2", default-features = false }
 libm = "0.2"
 bytemuck = { version = "1", default-features = false, features = ["extern_crate_alloc", "wasm_simd"] }
 
-# The reference of the golden tests and of the fuzz differential: j2k 0.15.0, from which this
-# crate derives, with its encoder, which makes the fixtures (its rayon pool needs threads: not on
+# The reference of the golden tests: j2k 0.15.1, a later release than the 0.15.0 this crate
+# derives from, with its encoder, which makes the fixtures (its rayon pool needs threads: not on
 # WebAssembly)
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 j2k = { version = "0.15" }

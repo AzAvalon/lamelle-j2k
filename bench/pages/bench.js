@@ -51,7 +51,7 @@ export const SERIES = [
   { id: "lamelle-j2k-avx512", label: "lamelle-j2k, AVX-512", lib: "lamelle-j2k", storage: "mem", variant: "avx512", colour: "--lamelle-avx512" },
   { id: "lamelle-j2k-relaxed", label: "lamelle-j2k, relaxed-simd", lib: "lamelle-j2k", storage: "mem", variant: "relaxed", colour: "--lamelle-relaxed" },
   { id: "lamelle-j2k-scalar", label: "lamelle-j2k, scalar", lib: "lamelle-j2k", storage: "mem", variant: "scalar", colour: "--lamelle-scalar" },
-  { id: "j2k", label: "j2k 0.15", lib: "j2k", storage: "mem", variant: "plain", colour: "--j2k" },
+  { id: "j2k", label: "j2k", lib: "j2k", storage: "mem", variant: "plain", colour: "--j2k" },
   { id: "petunia-jpeg2000", label: "petunia-jpeg2000", lib: "petunia-jpeg2000", storage: "mem", variant: "plain", colour: "--petunia" },
   { id: "openjpeg", label: "OpenJPEG (C)", lib: "openjpeg", storage: "mem", variant: "plain", colour: "--openjpeg" },
 ];

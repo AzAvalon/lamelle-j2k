@@ -18,7 +18,7 @@ workspace = true
 # binary only answers the native harness (`external`).
 [dependencies]
 lamelle-j2k = { path = ".." , version = "0.2.0", features = ["avx512"] }
-j2k = { version = "0.15" }
+j2k = { version = "0.15.1" }
 petunia-jpeg2000 = { version = "0.1.2" }
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]

@@ -63,7 +63,7 @@ lamelle-j2k is slower. petunia-jpeg2000 has no reduced decode: a dash is a scale
 
 ### x86-64 (AWS EC2 m6a.2xlarge, AMD EPYC 7R13)
 
-| Corpus | Scale | lamelle-j2k | j2k 0.15 | petunia-jpeg2000 | OpenJPEG | ÷ j2k | ÷ petunia | ÷ OpenJPEG |
+| Corpus | Scale | lamelle-j2k | j2k 0.15.0 | petunia-jpeg2000 | OpenJPEG | ÷ j2k | ÷ petunia | ÷ OpenJPEG |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
 | svs33003-l0 (60) | full | 2.152 | 2.680 | 2.267 | 3.172 | ×1.24 | ×1.05 | ×1.47 |
 | svs33003-l0 (60) | 1/2 | 0.807 | 0.819 | – | 1.070 | ×1.01 | – | ×1.32 |
@@ -115,7 +115,7 @@ svs33005-l1 (×0.97) and, within noise, g16-lossless (×0.99).
 
 ### arm64 (AWS EC2 m7g.2xlarge, Graviton3)
 
-| Corpus | Scale | lamelle-j2k | j2k 0.15 | petunia-jpeg2000 | OpenJPEG | ÷ j2k | ÷ petunia | ÷ OpenJPEG |
+| Corpus | Scale | lamelle-j2k | j2k 0.15.0 | petunia-jpeg2000 | OpenJPEG | ÷ j2k | ÷ petunia | ÷ OpenJPEG |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
 | svs33003-l0 (60) | full | 2.317 | 2.603 | 2.564 | 3.615 | ×1.12 | ×1.11 | ×1.56 |
 | svs33003-l0 (60) | 1/2 | 0.858 | 0.856 | – | 1.224 | ×1.00 | – | ×1.43 |
@@ -168,11 +168,11 @@ cell.
 
 ### WebAssembly (wasm32-wasip1, Node.js 24.23.0, on the AWS EC2 m6a.2xlarge)
 
-lamelle-j2k with simd128, with simd128 and relaxed-simd, and with no SIMD; j2k 0.15 and
+lamelle-j2k with simd128, with simd128 and relaxed-simd, and with no SIMD; j2k 0.15.0 and
 petunia-jpeg2000 with simd128. The two last columns are j2k's and petunia-jpeg2000's time divided
 by that of lamelle-j2k with simd128. OpenJPEG is not built for wasm32.
 
-| Corpus | Scale | lamelle-j2k, simd128 | lamelle-j2k, relaxed-simd | lamelle-j2k, no simd128 | j2k 0.15 | petunia-jpeg2000 | ÷ j2k | ÷ petunia |
+| Corpus | Scale | lamelle-j2k, simd128 | lamelle-j2k, relaxed-simd | lamelle-j2k, no simd128 | j2k 0.15.0 | petunia-jpeg2000 | ÷ j2k | ÷ petunia |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
 | svs33003-l0 (60) | full | 4.231 | 4.231 | 6.122 | 5.489 | 3.199 | ×1.30 | ×0.76 |
 | svs33003-l0 (60) | 1/2 | 1.452 | 1.447 | 1.898 | 1.768 | – | ×1.22 | – |
