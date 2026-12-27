@@ -338,6 +338,11 @@ impl J2kError {
         Self::InternalInvariant { what }
     }
 
+    /// Whether a decode that holds less memory could succeed.
+    pub(crate) fn is_capacity_error(&self) -> bool {
+        matches!(self, Self::ResourceLimit { source, .. } if source.is_capacity_error())
+    }
+
     /// Translate a native decoder failure into the facade error taxonomy.
     ///
     /// This hidden SPI exists for sibling accelerator adapters. Applications

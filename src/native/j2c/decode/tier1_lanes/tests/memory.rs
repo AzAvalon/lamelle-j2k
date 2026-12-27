@@ -9,6 +9,7 @@ use alloc::vec::Vec;
 use j2k::{J2kLosslessEncodeOptions, J2kLosslessSamples, encode_j2k_lossless};
 
 use super::{BLOCKS, Random, available, with_isa};
+use crate::decoder::DECODES;
 use crate::{Decoder, Error, Limits, Region};
 
 /// An image, and how it is decoded: into 16-bit samples or 8-bit ones, all of it or a region.
@@ -239,4 +240,52 @@ fn gray_of_16_bits() {
         let data = noise((320, 256), 1, 16, 5, 0xFFFF);
         case("16-bit gray", data, true)
     });
+}
+
+/// `small_tile_first` whose second tile declares 32 resolutions, 32 layers and progression changes
+/// over all of them, again and again: more than the budget of the packet structure.
+fn too_much_structure_in_the_second_tile() -> Vec<u8> {
+    const LEVELS: u8 = 32;
+    let segment = |marker: u8, contents: &[u8]| {
+        let length = u16::try_from(contents.len() + 2).unwrap();
+        [&[0xFF, marker][..], &length.to_be_bytes(), contents].concat()
+    };
+    let mut added = segment(0x52, &[0, 0, 0, 32, 0, LEVELS, 4, 4, 0, 1]);
+    let mut steps = alloc::vec![2 << 5];
+    steps.resize(2 + 3 * usize::from(LEVELS), 9 << 3);
+    added.extend(segment(0x5C, &steps));
+    let changes = segment(0x5F, &[0, 0, 0, 32, LEVELS + 1, 3, 0].repeat(9000));
+    added.extend(changes.repeat(20));
+
+    let mut data = small_tile_first();
+    // SOT: marker, length, tile index, length of the tile-part, its number and their count
+    let first = find(&data, [0xFF, 0x90]);
+    let length = |data: &[u8], sot: usize| {
+        let bytes = data[sot + 6..sot + 10].try_into().unwrap();
+        u32::from_be_bytes(bytes)
+    };
+    let second = first + length(&data, first) as usize;
+    let longer = length(&data, second) + u32::try_from(added.len()).unwrap();
+    data[second + 6..second + 10].copy_from_slice(&longer.to_be_bytes());
+    data.splice(second + 12..second + 12, added);
+    data
+}
+
+/// Without the lanes, the budget of the packet structure would refuse the image again.
+#[test]
+fn an_image_over_the_structure_budget_is_decoded_once() {
+    if !available() {
+        return;
+    }
+    let case = case(
+        "too much structure",
+        too_much_structure_in_the_second_tile(),
+        false,
+    );
+    BLOCKS.set(0);
+    DECODES.set(0);
+    let result = decode(&mut Decoder::new(), "avx512", &case, 1 << 30);
+    assert_eq!(result, Err(Error::LimitExceeded));
+    assert!(BLOCKS.get() > 0, "the lanes decoded nothing");
+    assert_eq!(DECODES.get(), 1);
 }

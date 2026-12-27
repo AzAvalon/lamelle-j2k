@@ -72,7 +72,7 @@ pub(crate) fn decode_tiles_into_with_control(
             }) {
                 Ok(()) => {}
                 // Its share could not hold the tile: decode it alone later.
-                Err(J2kError::ResourceLimit { .. }) if workers > 1 => {
+                Err(error) if workers > 1 && error.is_capacity_error() => {
                     native_context = crate::native::DecoderContext::default();
                     native_context.set_ycbcr(ycbcr);
                     native_context.set_cpu_decode_parallelism(CpuDecodeParallelism::Serial);

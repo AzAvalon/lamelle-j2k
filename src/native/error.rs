@@ -121,7 +121,9 @@ impl DecodeError {
                 requested: Some(requested),
                 cap: Some(cap),
             },
-            Self::Validation(ValidationError::ImageTooLarge) => DecodeErrorClass::ResourceLimit {
+            Self::Validation(
+                ValidationError::ImageTooLarge | ValidationError::TooMuchStructure,
+            ) => DecodeErrorClass::ResourceLimit {
                 requested: None,
                 cap: None,
             },
@@ -200,6 +202,9 @@ pub enum ValidationError {
     InvalidDimensions,
     /// Image dimensions exceed supported limits.
     ImageTooLarge,
+    /// The packet structure is out of proportion with the image and its data: see
+    /// `j2c::work`. Unlike a lack of memory, no other way to decode the image can help.
+    TooMuchStructure,
     /// Image has too many channels.
     TooManyChannels,
     /// The SIZ tile grid implies more tiles than any conforming codestream can address.
@@ -399,6 +404,7 @@ impl fmt::Display for ValidationError {
         match self {
             Self::InvalidDimensions => write!(f, "invalid image dimensions"),
             Self::ImageTooLarge => write!(f, "image is too large"),
+            Self::TooMuchStructure => write!(f, "packet structure is too large for the image"),
             Self::TooManyChannels => write!(f, "image has too many channels"),
             Self::TooManyTiles => write!(f, "image has too many tiles"),
             Self::InvalidComponentMetadata => write!(f, "invalid component metadata"),

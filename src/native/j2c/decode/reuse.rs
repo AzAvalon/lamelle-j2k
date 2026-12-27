@@ -554,6 +554,8 @@ fn checked_combined_context_bytes(left: usize, right: usize, cap: usize) -> Resu
     Ok(requested)
 }
 
+/// Whether a decode that holds less memory could succeed. The budget of the packet structure is
+/// not such an error: a second decode would build the same structure.
 pub(crate) fn is_capacity_error(error: &DecodeError) -> bool {
     matches!(
         error,

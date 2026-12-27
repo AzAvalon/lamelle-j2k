@@ -112,8 +112,10 @@ pub(crate) fn decode_full_image_on_route<'a>(
     let fmt = request.fmt;
     match decode_full_image_into_with_native_context(image, native_context, out, stride, fmt, route)
     {
-        Err(J2kError::ResourceLimit { .. })
-            if route.streams() && route::planes_fit(image, request, native_context) =>
+        Err(error)
+            if error.is_capacity_error()
+                && route.streams()
+                && route::planes_fit(image, request, native_context) =>
         {
             *native_context = native_context.fresh_for_operation();
             let planes = FullImageRoute::Planes;

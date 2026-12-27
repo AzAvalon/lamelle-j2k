@@ -108,6 +108,7 @@ pub(crate) use error::{
 pub(crate) use j2c::{CpuDecodeParallelism, DecoderContext, DecoderWorkspace, LaneMemory};
 
 mod j2c;
+pub(crate) use j2c::is_capacity_error;
 mod jp2;
 pub(crate) mod reader;
 
