@@ -77,9 +77,13 @@ fn decode_with(
     mode: &Mode,
 ) -> Result<(Decoded, Vec<u8>), Error> {
     const UNTOUCHED: u16 = 0xa55a;
-    let size = decoder
-        .output_size(data, mode.reduce, mode.region)
-        .map_err(checked)?;
+    let size = match decoder.output_size(data, mode.reduce, mode.region) {
+        Ok(size) => size,
+        Err(error) => {
+            refused_without_asking(decoder, data, mode);
+            return Err(checked(error));
+        }
+    };
     let row = size.width as usize * usize::from(size.components);
     let stride = row + mode.pad;
     let len = (size.height as usize).saturating_sub(1) * stride + row;
@@ -122,6 +126,46 @@ fn decode_with(
         panic!("the decode wrote another size than output_size gave");
     }
     Ok((decoded, bytes))
+}
+
+/// Decodes what `output_size` refuses, into a buffer whose size comes from the header, as a caller
+/// that does not ask for the size would: it is an error too.
+fn refused_without_asking(decoder: &mut Decoder, data: &[u8], mode: &Mode) {
+    let Ok(header) = crate::read_header(data) else {
+        return;
+    };
+    let (width, height) = mode
+        .region
+        .map_or((header.width, header.height), |it| (it.width, it.height));
+    let scaled = |size: u32| u64::from(size.div_ceil(1 << mode.reduce)) + 1;
+    let row = scaled(width) * u64::from(header.components);
+    let Some(len) = row
+        .checked_mul(scaled(height))
+        .filter(|&len| len <= 4 * LIMITS.max_pixels)
+        .and_then(|len| usize::try_from(len).ok())
+    else {
+        return;
+    };
+    // `len`, a multiple of `row`, fits in usize
+    let stride = row as usize;
+    let result = if mode.wide {
+        let mut out = vec![0; len];
+        match mode.region {
+            None => decoder.decode_into_u16(data, mode.reduce, &mut out, stride),
+            Some(region) => {
+                decoder.decode_region_into_u16(data, mode.reduce, region, &mut out, stride)
+            }
+        }
+    } else {
+        let mut out = vec![0; len];
+        match mode.region {
+            None => decoder.decode_into(data, mode.reduce, &mut out, stride),
+            Some(region) => decoder.decode_region_into(data, mode.reduce, region, &mut out, stride),
+        }
+    };
+    if result.map_err(checked).is_ok() {
+        panic!("decoded an image whose size output_size refuses");
+    }
 }
 
 fn checked(error: Error) -> Error {
