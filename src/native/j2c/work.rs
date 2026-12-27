@@ -84,7 +84,7 @@ impl StructureWork {
             .fetch_add(kib, Ordering::Relaxed)
             .saturating_add(kib);
         if built > self.limit_kib {
-            return Err(ValidationError::ImageTooLarge.into());
+            return Err(ValidationError::TooMuchStructure.into());
         }
         Ok(())
     }

@@ -34,6 +34,13 @@ impl NativeBackendError {
         }
     }
 
+    pub(super) fn is_capacity_error(&self) -> bool {
+        matches!(
+            &self.source,
+            NativeBackendErrorSource::Decode(source) if crate::native::is_capacity_error(source)
+        )
+    }
+
     pub(super) fn is_decode_truncated(&self) -> bool {
         matches!(
             &self.source,

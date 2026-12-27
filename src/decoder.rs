@@ -33,6 +33,28 @@ pub struct Decoded {
     pub components: u16,
 }
 
+#[cfg(test)]
+std::thread_local! {
+    /// The decodes started on this thread, for the tests.
+    pub(crate) static DECODES: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+}
+
+/// Why a decode with some memory for its lanes failed.
+struct Failure {
+    error: Error,
+    /// A decode that holds less memory could succeed.
+    out_of_memory: bool,
+}
+
+impl From<Error> for Failure {
+    fn from(error: Error) -> Self {
+        Self {
+            error,
+            out_of_memory: false,
+        }
+    }
+}
+
 /// The output buffer of a decode.
 enum Out<'a> {
     U8(&'a mut [u8]),
@@ -204,14 +226,15 @@ impl Decoder {
     ) -> Result<Decoded> {
         let mut out = out;
         let lanes = LaneMemory::allowed();
-        let result = self.decode_with_lanes(data, reduce, region, &mut out, stride, lanes.clone());
+        let mut result =
+            self.decode_with_lanes(data, reduce, region, &mut out, stride, lanes.clone());
         // The lanes only make a decode faster: one refused with their memory runs without it, in
-        // a workspace that the failure has emptied.
-        if lanes.was_used() && result == Err(Error::LimitExceeded) {
+        // a workspace that the failure has emptied. Other limits would refuse it again.
+        if lanes.was_used() && result.as_ref().is_err_and(|it| it.out_of_memory) {
             let scalar = LaneMemory::forbidden();
-            return self.decode_with_lanes(data, reduce, region, &mut out, stride, scalar);
+            result = self.decode_with_lanes(data, reduce, region, &mut out, stride, scalar);
         }
-        result
+        result.map_err(|failure| failure.error)
     }
 
     /// [`Self::decode`] with the Tier-1 lanes that `lanes` allows.
@@ -223,15 +246,17 @@ impl Decoder {
         out: &mut Out<'_>,
         stride: usize,
         lanes: LaneMemory,
-    ) -> Result<Decoded> {
+    ) -> core::result::Result<Decoded, Failure> {
+        #[cfg(test)]
+        DECODES.set(DECODES.get() + 1);
         let mut decoder = self.open(data)?;
         let (header, format) = self.header_and_format(&decoder, matches!(out, Out::U16(_)))?;
         if reduce > header.reductions {
-            return Err(Error::InvalidRequest);
+            return Err(Error::InvalidRequest.into());
         }
         let ycbcr = self.conversion == ColorConversion::YcbcrToRgb;
         if ycbcr && header.components != 3 {
-            return Err(Error::Unsupported);
+            return Err(Error::Unsupported.into());
         }
         let request = Request {
             levels: reduce,
@@ -260,7 +285,10 @@ impl Decoder {
                 &control,
                 retain,
             )
-            .map_err(|error| refine(data, error.into()))?;
+            .map_err(|error| Failure {
+                out_of_memory: error.is_capacity_error(),
+                error: refine(data, error.into()),
+            })?;
         Ok(Decoded {
             width: written.w,
             height: written.h,
