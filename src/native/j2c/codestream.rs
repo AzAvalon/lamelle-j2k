@@ -11,7 +11,9 @@ mod quantization;
 mod size;
 mod validation;
 
-pub(crate) use auxiliary::{marker_segment_payload, plt_marker, rgn_marker, skip_marker_segment};
+pub(crate) use auxiliary::{
+    marker_segment_payload, parse_marker_segment, plt_marker, rgn_marker, skip_marker_segment,
+};
 pub(crate) use coding::{MAX_LAYER_COUNT, coc_marker, cod_marker};
 pub(crate) use header::{apply_reduction_to_size, read_header};
 pub(crate) use model::component_index_bytes;

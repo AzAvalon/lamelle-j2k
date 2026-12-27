@@ -146,16 +146,8 @@ pub(crate) fn read_header<'a>(
             }
             markers::POC => {
                 reader.read_marker()?;
-                let num_layers = cod
-                    .as_ref()
-                    .ok_or(MarkerError::ParseFailure("POC"))?
-                    .num_layers;
-                let changes = poc_marker(
-                    reader,
-                    num_components,
-                    num_layers,
-                    marker_budget.remaining_bytes() / 2,
-                )?;
+                let changes =
+                    poc_marker(reader, num_components, marker_budget.remaining_bytes() / 2)?;
                 try_extend_progression_changes(
                     &mut progression_changes,
                     changes,

@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 
 use super::{
     CodeBlockStyle, CodingStyleComponent, CodingStyleDefault, CodingStyleFlags,
-    CodingStyleParameters, ProgressionOrder, WaveletTransform,
+    CodingStyleParameters, ProgressionOrder, WaveletTransform, parse_marker_segment,
 };
 use crate::native::error::{MarkerError, Result};
 use crate::native::reader::BitReader;
@@ -107,9 +107,10 @@ fn coding_style_parameters(
 
 /// COD marker (A.6.1).
 pub(crate) fn cod_marker(reader: &mut BitReader<'_>) -> Result<CodingStyleDefault> {
-    // Length.
-    let _ = reader.read_u16().ok_or(MarkerError::ParseFailure("COD"))?;
+    parse_marker_segment(reader, "COD", cod_fields)
+}
 
+fn cod_fields(reader: &mut BitReader<'_>) -> Result<CodingStyleDefault> {
     let coding_style_flags =
         CodingStyleFlags::from_u8(reader.read_byte().ok_or(MarkerError::ParseFailure("COD"))?);
     let progression_order =
@@ -143,9 +144,10 @@ pub(crate) fn coc_marker(
     reader: &mut BitReader<'_>,
     csiz: u16,
 ) -> Result<(u16, CodingStyleComponent)> {
-    // Length.
-    let _ = reader.read_u16().ok_or(MarkerError::ParseFailure("COC"))?;
+    parse_marker_segment(reader, "COC", |reader| coc_fields(reader, csiz))
+}
 
+fn coc_fields(reader: &mut BitReader<'_>, csiz: u16) -> Result<(u16, CodingStyleComponent)> {
     let component_index = super::progression::read_component_index(reader, csiz)
         .ok_or(MarkerError::ParseFailure("COC"))?;
     let coding_style =

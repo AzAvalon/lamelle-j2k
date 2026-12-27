@@ -95,22 +95,33 @@ fn validate_output_bytes(packet_count: usize, max_owned_bytes: usize) -> Result<
     Ok(())
 }
 
+/// Pass `visit` the lengths of each tile-part: one byte (Nplm) counts their bytes (A.7.2).
+///
+/// Up to 0.15.0, j2k wrote one count of four bytes for the lengths of all tile-parts instead. Up to
+/// 255 bytes, its three zero bytes read as tile-parts without lengths and the result is the same.
+/// Above that, a segment whose first four bytes count exactly the others is taken for j2k's.
 fn visit_plm_chunks(payload: &[u8], mut visit: impl FnMut(&[u8]) -> Result<()>) -> Result<()> {
+    if let Some((count, run)) = payload.split_first_chunk::<4>()
+        && run.len() > usize::from(u8::MAX)
+        && u32::from_be_bytes(*count) as usize == run.len()
+    {
+        return visit(run);
+    }
     let mut reader = BitReader::new(payload);
     while !reader.at_end() {
-        let length_data_len = reader.read_u32().ok_or(MarkerError::ParseFailure("PLM"))? as usize;
-        let length_data = reader
-            .read_bytes(length_data_len)
-            .ok_or(MarkerError::ParseFailure("PLM"))?;
-        visit(length_data)?;
+        let length = usize::from(reader.read_byte().ok_or(MarkerError::ParseFailure("PLM"))?);
+        visit(
+            reader
+                .read_bytes(length)
+                .ok_or(MarkerError::ParseFailure("PLM"))?,
+        )?;
     }
     Ok(())
 }
 
 /// The lengths in `data`, as [`visit_packet_lengths`] counts them: each ends
-/// at a byte with a clear high bit, and the last byte must end one. Its
-/// value arithmetic cannot fail (a 7-bit shift, then an add into the cleared
-/// low bits), so counting the ending bytes is enough.
+/// at a byte with a clear high bit, and the last byte must end one.
+/// [`visit_packet_lengths`] refuses the lengths that are too large.
 fn count_packet_lengths(data: &[u8], marker: &'static str) -> Result<usize> {
     if data.last().is_some_and(|byte| byte & 0x80 != 0) {
         return Err(MarkerError::ParseFailure(marker).into());
@@ -128,10 +139,11 @@ fn visit_packet_lengths(
     let mut in_progress = false;
 
     for byte in data {
-        value = value
-            .checked_shl(7)
-            .and_then(|value| value.checked_add(u32::from(byte & 0x7F)))
-            .ok_or(MarkerError::ParseFailure(marker))?;
+        // No packet is longer than a tile-part, whose length has 32 bits.
+        if value > u32::MAX >> 7 {
+            return Err(MarkerError::ParseFailure(marker).into());
+        }
+        value = value << 7 | u32::from(byte & 0x7F);
         in_progress = true;
 
         if byte & 0x80 == 0 {

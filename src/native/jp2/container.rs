@@ -290,7 +290,7 @@ fn parse_jp2_container_with_strict_and_retained_baseline<'a>(
     let mut image_boxes = None;
     let mut codestream = None;
     let mut used_lenient_metadata_recovery = false;
-    while !reader.at_end() {
+    while !reader.at_end() && !ends_in_padding(&reader) {
         if policy.partial {
             if codestream.is_some() {
                 // A partial file ends at or after its codestream box; boxes
@@ -357,6 +357,14 @@ fn parse_jp2_container_with_strict_and_retained_baseline<'a>(
         boxes,
         used_lenient_metadata_recovery,
     })
+}
+
+/// Whether only zeros are left, fewer than the eight bytes of a box header: DICOM pads a frame to
+/// an even length with one.
+fn ends_in_padding(reader: &BitReader<'_>) -> bool {
+    reader
+        .tail()
+        .is_some_and(|tail| tail.len() < 8 && tail.iter().all(|&byte| byte == 0))
 }
 
 fn read_recoverable_metadata_box<'a>(
