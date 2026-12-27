@@ -6,12 +6,14 @@
 
 use alloc::vec::Vec;
 
-use super::codestream::ComponentInfo;
+use super::codestream::{ComponentInfo, ProgressionOrder};
 use super::tile::{ComponentTile, ResolutionTile, Tile};
 use crate::native::ValidationError;
 use crate::native::error::{DecodingError, Result};
 use crate::native::j2c::decode::DecodeAllocationBudget;
+use crate::native::j2c::work::StructureWork;
 use core::cmp::Ordering;
+use core::mem::size_of;
 use core::ops::Range;
 
 const PACKETS_PER_INCLUSION_WORD: usize = u64::BITS as usize;
@@ -158,6 +160,40 @@ impl<'a> IteratorInput<'a> {
         })
     }
 
+    /// The work of the packets an iterator over this input in `order` gives, in the bytes of
+    /// records that take as long to build (see [`StructureWork`]).
+    fn work_bytes(&self, order: ProgressionOrder) -> usize {
+        const PACKET: usize = 4;
+        /// Each layer, resolution and component is visited, whether it has packets or not.
+        const PLACE: usize = 64;
+        /// A position order lists its precincts, and compares each with the next ones of all
+        /// resolutions and components.
+        const COMPARISON: usize = 8;
+        let layers = usize::from(self.layers.1 - self.layers.0);
+        let places = usize::from(self.resolutions.1 - self.resolutions.0)
+            * usize::from(self.components.1 - self.components.0);
+        let precincts = (self.components.0..self.components.1)
+            .flat_map(|component| {
+                let info = &self.tile.component_infos[usize::from(component)];
+                (self.resolutions.0..self.max_resolution(component)).map(move |resolution| {
+                    ResolutionTile::new(ComponentTile::new(self.tile, info), resolution)
+                })
+            })
+            .map(|resolution| usize::try_from(resolution.num_precincts()).unwrap_or(usize::MAX))
+            .fold(0, usize::saturating_add);
+        let packets = precincts.saturating_mul(layers).saturating_mul(PACKET);
+        let ordering = match order {
+            ProgressionOrder::LayerResolutionComponentPosition
+            | ProgressionOrder::ResolutionLayerComponentPosition => places * layers * PLACE,
+            ProgressionOrder::ResolutionPositionComponentLayer
+            | ProgressionOrder::PositionComponentResolutionLayer
+            | ProgressionOrder::ComponentPositionResolutionLayer => precincts
+                .saturating_mul(size_of::<PrecinctStore>() + places * COMPARISON)
+                .saturating_add(places * PLACE),
+        };
+        packets.saturating_add(ordering)
+    }
+
     fn min_layer(&self) -> u8 {
         self.layers.0
     }
@@ -272,11 +308,13 @@ impl Iterator for ProgressionIterator<'_> {
 pub(crate) fn progression_iterator<'a>(
     tile: &'a Tile<'a>,
     retained_live_bytes: usize,
+    work: &StructureWork,
 ) -> Result<ProgressionIterator<'a>> {
     let mut budget = DecodeAllocationBudget::from_live_bytes(retained_live_bytes)?;
     if tile.progression_changes.is_empty() {
         let iter_input =
             IteratorInput::new(tile).ok_or(DecodingError::InvalidProgressionIterator)?;
+        work.charge(iter_input.work_bytes(tile.progression_order))?;
         let iterator =
             progression_iterator_for_order(tile.progression_order, iter_input, &mut budget)?;
         return Ok(ProgressionIterator {
@@ -298,6 +336,8 @@ pub(crate) fn progression_iterator<'a>(
             (change.component_start, change.component_end),
         )
         .ok_or(DecodingError::InvalidProgressionIterator)?;
+        // Changes can name the same packets again and again.
+        work.charge(iter_input.work_bytes(change.progression_order))?;
         if iterators.len() == iterators.capacity() {
             return Err(DecodingError::HostAllocationFailed.into());
         }
@@ -323,39 +363,26 @@ pub(crate) fn progression_iterator<'a>(
 }
 
 fn progression_iterator_for_order<'a>(
-    progression_order: super::codestream::ProgressionOrder,
+    progression_order: ProgressionOrder,
     iter_input: IteratorInput<'a>,
     budget: &mut DecodeAllocationBudget,
 ) -> Result<ProgressionOrderIterator<'a>> {
     let iterator = match progression_order {
-        super::codestream::ProgressionOrder::LayerResolutionComponentPosition => {
-            ProgressionOrderIterator::Lrcp(layer_resolution_component_position_progression(
-                iter_input,
-            ))
-        }
-        super::codestream::ProgressionOrder::ResolutionLayerComponentPosition => {
-            ProgressionOrderIterator::Rlcp(resolution_layer_component_position_progression(
-                iter_input,
-            ))
-        }
-        super::codestream::ProgressionOrder::ResolutionPositionComponentLayer => {
-            ProgressionOrderIterator::Position(resolution_position_component_layer_progression(
-                &iter_input,
-                budget,
-            )?)
-        }
-        super::codestream::ProgressionOrder::PositionComponentResolutionLayer => {
-            ProgressionOrderIterator::Position(position_component_resolution_layer_progression(
-                &iter_input,
-                budget,
-            )?)
-        }
-        super::codestream::ProgressionOrder::ComponentPositionResolutionLayer => {
-            ProgressionOrderIterator::Position(component_position_resolution_layer_progression(
-                &iter_input,
-                budget,
-            )?)
-        }
+        ProgressionOrder::LayerResolutionComponentPosition => ProgressionOrderIterator::Lrcp(
+            layer_resolution_component_position_progression(iter_input),
+        ),
+        ProgressionOrder::ResolutionLayerComponentPosition => ProgressionOrderIterator::Rlcp(
+            resolution_layer_component_position_progression(iter_input),
+        ),
+        ProgressionOrder::ResolutionPositionComponentLayer => ProgressionOrderIterator::Position(
+            resolution_position_component_layer_progression(&iter_input, budget)?,
+        ),
+        ProgressionOrder::PositionComponentResolutionLayer => ProgressionOrderIterator::Position(
+            position_component_resolution_layer_progression(&iter_input, budget)?,
+        ),
+        ProgressionOrder::ComponentPositionResolutionLayer => ProgressionOrderIterator::Position(
+            component_position_resolution_layer_progression(&iter_input, budget)?,
+        ),
     };
     Ok(iterator)
 }

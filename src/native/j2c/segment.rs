@@ -163,7 +163,8 @@ fn parse_with_walk<'a>(
         return Ok(());
     }
     let retained_live_bytes = DecodeAllocationBudget::for_storage(storage)?.live_bytes();
-    let mut progression_iterator = progression_iterator(tile, retained_live_bytes)?;
+    let mut progression_iterator =
+        progression_iterator(tile, retained_live_bytes, &storage.structure_work)?;
     let mut skips = PacketSkips::new(
         storage,
         retained_live_bytes

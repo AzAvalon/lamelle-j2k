@@ -18,6 +18,7 @@ use crate::native::j2c::idwt::{self, IDWTOutput};
 use crate::native::j2c::mct;
 use crate::native::j2c::roi::RoiPlan;
 use crate::native::j2c::tag_tree::TagNode;
+use crate::native::j2c::work::StructureWork;
 
 /// All decompositions for a single tile.
 #[derive(Clone)]
@@ -89,6 +90,8 @@ impl Iterator for SubBandIter {
     reason = "the integer, data-checked integer workspace, stale-plane, deferred-zeroing, in-channel last level, row-streamed IDWT and banded Tier-1 switches are independent"
 )]
 pub(crate) struct DecompositionStorage<'a> {
+    /// The packet structure all tiles of this decode have built, kept from tile to tile.
+    pub(crate) structure_work: StructureWork,
     pub(crate) segments: Vec<Segment<'a>>,
     pub(crate) layers: Vec<Layer>,
     pub(crate) code_blocks: Vec<CodeBlock>,
@@ -209,7 +212,10 @@ impl DecompositionStorage<'_> {
     }
 
     pub(crate) fn release_all_allocations(&mut self) {
-        *self = Self::default();
+        *self = Self {
+            structure_work: core::mem::take(&mut self.structure_work),
+            ..Self::default()
+        };
     }
 
     /// Release everything, keeping the lifetime-free owners' capacity in

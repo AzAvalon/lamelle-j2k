@@ -26,6 +26,7 @@ use crate::native::j2c::rect::IntRect;
 use crate::native::j2c::roi::RoiPlan;
 use crate::native::j2c::tag_tree::TagNode;
 use crate::native::j2c::tile::{ResolutionTile, Tile};
+use crate::native::j2c::work::StructureWork;
 
 /// How region decode uses one precinct of one component and resolution.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -686,7 +687,12 @@ fn select(
         released_storage_bytes,
     };
     if !selection.skip_by_length {
-        mark_precincts_parsed_before_last_required(tile, &mut selection, budget.live_bytes())?;
+        mark_precincts_parsed_before_last_required(
+            tile,
+            &mut selection,
+            budget.live_bytes(),
+            &storage.structure_work,
+        )?;
     }
     index_records(&mut selection, budget)?;
     Ok(selection)
@@ -806,6 +812,7 @@ fn mark_precincts_parsed_before_last_required(
     tile: &Tile<'_>,
     selection: &mut PrecinctSelection,
     retained_live_bytes: usize,
+    work: &StructureWork,
 ) -> Result<()> {
     let mut remaining = selection.required_packets;
     if remaining == 0 {
@@ -818,7 +825,7 @@ fn mark_precincts_parsed_before_last_required(
             total.checked_add(tile_part.packet_header_bytes())
         })
         .ok_or(ValidationError::ImageTooLarge)?;
-    for packet in progression_iterator(tile, retained_live_bytes)?.take(parseable_packets) {
+    for packet in progression_iterator(tile, retained_live_bytes, work)?.take(parseable_packets) {
         tile.check_cancelled()?;
         selection.scanned_packets += 1;
         let Some(index) = selection.index(&packet) else {

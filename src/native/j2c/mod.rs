@@ -20,6 +20,7 @@ mod segment;
 mod tag_tree;
 mod tile;
 pub(crate) mod wavelets;
+mod work;
 
 use alloc::vec::Vec;
 

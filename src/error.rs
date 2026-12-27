@@ -22,7 +22,9 @@ pub enum Error {
     InvalidRequest,
     /// The output buffer or its stride is too small.
     InvalidBufferSize,
-    /// The image, or the working memory it needs, is larger than [`crate::Limits`] allow.
+    /// The image, or the working memory it needs, is larger than [`crate::Limits`] allow, or its
+    /// headers declare far more tiles, precincts, code-blocks or progression changes than its data
+    /// and its size explain.
     LimitExceeded,
     /// An allocation failed.
     OutOfMemory,
