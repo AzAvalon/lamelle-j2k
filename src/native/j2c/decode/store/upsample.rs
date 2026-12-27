@@ -41,7 +41,8 @@ pub(super) fn place_subsampled(placement: &SubsampledPlacement<'_>, output: &mut
         return;
     }
     let first_column = (scale_x * x0).max(lo_x);
-    let end_column = (scale_x * x1).min(hi_x);
+    // The end of the last footprint can be past 32 bits, which is past the window too
+    let end_column = scale_x.saturating_mul(x1).min(hi_x);
     if first_column >= end_column {
         return;
     }
@@ -51,7 +52,7 @@ pub(super) fn place_subsampled(placement: &SubsampledPlacement<'_>, output: &mut
         (x0 - placement.component_origin.0) as usize..(x1 - placement.component_origin.0) as usize;
     for y in y0..y1 {
         let first_row = (scale_y * y).max(lo_y);
-        let end_row = (scale_y * y + scale_y).min(hi_y);
+        let end_row = (scale_y * y).saturating_add(scale_y).min(hi_y);
         if first_row >= end_row {
             continue;
         }
@@ -87,7 +88,7 @@ fn fill_row(
     let (x0, x1) = (columns.start, columns.end);
     let footprint = |x: u32| {
         let first = (scale_x * x).max(grid.start);
-        let end = (scale_x * x + scale_x).min(grid.end);
+        let end = (scale_x * x).saturating_add(scale_x).min(grid.end);
         (first - grid.start) as usize..(end - grid.start) as usize
     };
     let (Some(&head), Some(&tail)) = (samples.first(), samples.last()) else {
