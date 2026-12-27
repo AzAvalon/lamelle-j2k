@@ -6,8 +6,11 @@
 lamelle-j2k is a JPEG 2000 (ITU-T T.800) and HTJ2K (T.814) decoder written in Rust. It is made for
 the tiles of whole-slide images, such as the JPEG 2000 tiles of Aperio SVS and Olympus VSI files and
 the frames of DICOM, as [lamelle](https://github.com/AzAvalon/lamelle) reads them. It derives from
-the decode path of the [j2k](https://github.com/frames-sg/j2k) crates 0.15.0 and gives the same
-pixels (j2k widens the 16-bit samples of 8-bit images, which lamelle-j2k keeps at 0 to 255).
+the decode path of the [j2k](https://github.com/frames-sg/j2k) crates 0.15.0. Its tests compare its
+pixels with those of j2k 0.15.1, and they are the same on the test files (j2k widens the 16-bit
+samples of 8-bit images, which lamelle-j2k keeps at 0 to 255). j2k 0.15.1 changed the samples of
+some rare codestreams (the 5/3 wavelet with scalar quantization, some damaged HTJ2K blocks), where
+the two may differ.
 
 ```no_run
 use lamelle_j2k::{Decoder, Region};
@@ -84,7 +87,7 @@ decode one image then another, the first hostile or cut short, and compare.
 ## Speed
 
 [BENCH.md](https://github.com/AzAvalon/lamelle-j2k/blob/develop/BENCH.md) gives the speed against
-j2k 0.15 and OpenJPEG on AWS x86-64 (AMD EPYC) and Graviton3 machines, and how it was measured.
+j2k 0.15.0 and OpenJPEG on AWS x86-64 (AMD EPYC) and Graviton3 machines, and how it was measured.
 
 ## Support
 

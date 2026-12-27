@@ -39,7 +39,7 @@ LAMELLE_J2K_EXPECT_ISA=avx512 cargo nextest run -p lamelle-j2k --all-features
   arithmetic or allocation, and no input may make the decoder panic. `unsafe` is only in the
   `simd` module (the vector kernels, feature `simd`), where each block says why it is sound.
   Without the feature, the crate forbids it.
-- **Output.** The decoder gives the pixels of its reference, j2k 0.15.0 (the tests compare with it).
+- **Output.** The decoder gives the pixels of its reference, j2k 0.15.1 (the tests compare with it).
   A change of pixels is a bug, unless it is opt-in.
 - **Dependencies.** Edition 2024, the MSRV of `Cargo.toml`, stable Rust. Requirements are at the
   major version (`"1"`, `"0.5"`), without default features. New features are opt-in.
