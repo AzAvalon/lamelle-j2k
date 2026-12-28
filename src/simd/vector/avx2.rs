@@ -16,6 +16,16 @@ use crate::native::math::{DequantParams, HtQuadPair, HtQuadPairF32, Simd, ht_win
 #[derive(Clone, Copy)]
 pub(crate) struct Avx2<const WIDE: bool = false>(());
 
+/// The `MagSgn` bits of a quad. Known without waiting for the vectors, so that the load of the
+/// next quad's bits starts early.
+#[inline(always)]
+fn ht_quad_bits(inf: u32, uq: u32) -> usize {
+    let significant = inf & 0xF0;
+    let shorter = significant & (inf >> 8);
+    uq.wrapping_mul(significant.count_ones())
+        .wrapping_sub(shorter.count_ones()) as usize
+}
+
 impl Avx2 {
     pub(crate) fn detect() -> Option<Self> {
         (std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma"))
@@ -421,8 +431,7 @@ impl<const WIDE: bool> Simd for Avx2<WIDE> {
             let pairs = _mm256_add_epi32(m_n, _mm256_slli_si256::<4>(m_n));
             let inclusive = _mm256_add_epi32(pairs, _mm256_slli_si256::<8>(pairs));
             let offsets = _mm256_slli_si256::<4>(inclusive);
-            let first_bits = _mm256_extract_epi32::<3>(inclusive) as u32 as usize;
-            let second_bits = _mm256_extract_epi32::<7>(inclusive) as u32 as usize;
+            let [first_bits, second_bits] = [0, 1].map(|quad| ht_quad_bits(inf[quad], uq[quad]));
 
             let first = *position;
             let second = first.wrapping_add(first_bits);
@@ -520,8 +529,7 @@ impl<const WIDE: bool> Simd for Avx2<WIDE> {
             let pairs = _mm256_add_epi32(m_n, _mm256_slli_si256::<4>(m_n));
             let inclusive = _mm256_add_epi32(pairs, _mm256_slli_si256::<8>(pairs));
             let offsets = _mm256_slli_si256::<4>(inclusive);
-            let first_bits = _mm256_extract_epi32::<3>(inclusive) as u32 as usize;
-            let second_bits = _mm256_extract_epi32::<7>(inclusive) as u32 as usize;
+            let [first_bits, second_bits] = [0, 1].map(|quad| ht_quad_bits(inf[quad], uq[quad]));
 
             let first = *position;
             let second = first.wrapping_add(first_bits);

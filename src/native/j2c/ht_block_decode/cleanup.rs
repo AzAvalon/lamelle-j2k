@@ -107,6 +107,68 @@ fn pair_uvlc_mode(entry0: u32, entry1: u32) -> u32 {
     ((entry0 >> 4) & 0x40) | ((entry1 >> 3) & 0x80)
 }
 
+/// Number of VLC bits that [`VLC_JOINT`] looks at. Pairs with longer codewords are rare.
+const JOINT_BITS: usize = 12;
+
+/// Two quads in one lookup, for a pair whose neighbours above are all significant and that has
+/// a significant sample to its left: `length | context << 4 | u_offset << 5 | symbols << 8`.
+/// The length of both codewords is in the low four bits, the context for the next pair in one
+/// bit, then come one U-VLC offset flag and twelve symbol bits (from bit 4 of the table symbol)
+/// for each quad. The entry is 0 if the codewords are longer than the index, or if the second
+/// quad has no significant sample to its left and so another context.
+///
+/// The idea is that of `JOINT` in j2k 0.15.1.
+static VLC_JOINT: [u32; 1 << JOINT_BITS] = vlc_joint();
+
+const fn vlc_joint() -> [u32; 1 << JOINT_BITS] {
+    let mut joint = [0; 1 << JOINT_BITS];
+    let mut index = 0;
+    while index < joint.len() {
+        let first = VLC_DECODE1[ALL_ABOVE as usize | LEFT as usize | (index & 0x7F)];
+        let length = first & 0x7;
+        let second = VLC_DECODE1[ALL_ABOVE as usize | LEFT as usize | ((index >> length) & 0x7F)];
+        if first & LEFT != 0 && length + (second & 0x7) <= JOINT_BITS as u32 {
+            joint[index] = join(first, second);
+        }
+        index += 1;
+    }
+    joint
+}
+
+const fn join(first: u32, second: u32) -> u32 {
+    ((first & 0x7) + (second & 0x7))
+        | ((second & LEFT) >> 4)
+        | ((first & 0x400) >> 5)
+        | ((second & 0x400) >> 4)
+        | ((first >> 20) << 8)
+        | ((second >> 20) << 20)
+}
+
+/// The part of a context that the row above gives when all of it is significant.
+const ALL_ABOVE: u32 = 0x280;
+/// The part of a context that the quad to the left gives in a row other than the first.
+const LEFT: u32 = 0x100;
+
+/// As [`decode_pair_symbols`] for a pair whose neighbours above are all significant. Such quads
+/// take no MEL symbol.
+#[allow(clippy::inline_always, reason = "per-pair hot path")]
+#[inline(always)]
+pub(super) fn decode_dense_pair_symbols<V: VlcBits>(vlc: &mut V, c_q: &mut u32) -> [u32; 4] {
+    let mut vlc_val = vlc.top_up::<true>();
+    let mut joint = VLC_JOINT[vlc_val as usize & (VLC_JOINT.len() - 1)];
+    if *c_q & LEFT == 0 || joint == 0 {
+        let first = vlc_entry(&VLC_DECODE1, *c_q & LEFT | ALL_ABOVE, vlc_val);
+        let context = first & LEFT | ALL_ABOVE;
+        let second = vlc_entry(&VLC_DECODE1, context, vlc_val >> (first & 0x7));
+        joint = join(first, second);
+    }
+    // What follows the pairs has significant samples above it too.
+    *c_q = (joint << 4) & LEFT | ALL_ABOVE & 0x80;
+    vlc_val = vlc.advance(joint & 0xF);
+    let [u0, u1] = decode_uvlc(vlc, (joint << 5) & 0xC00, vlc_val);
+    [(joint >> 4) & 0xFFF0, u0, (joint >> 20) << 4, u1]
+}
+
 /// Decodes one initial-row quad pair's symbols as `[t0, u0, t1, u1]`.
 /// `second_quad` is whether its second quad lies inside the block; `c_q`
 /// carries the context between pairs. `INLINE_REFILLS` inlines the MEL and
@@ -297,14 +359,26 @@ pub(super) fn decode_pair_symbols<const INLINE_REFILLS: bool, V: VlcBits>(
     vlc_val = vlc.advance_entry(e1);
     let (t0, t1) = (entry_symbol(e0), entry_symbol(e1));
 
-    // The `u_offset` flags land in index bits 10 and 11, so the index is
-    // below 4096 and needs no bounds check.
-    let wide = UVLC_WIDE1[((e0 & 0x400) | ((e1 & 0x400) << 1) | (vlc_val & 0x3FF)) as usize];
+    let [u0, u1] = decode_uvlc(vlc, (e0 & 0x400) | ((e1 & 0x400) << 1), vlc_val);
+    Some([t0, u0, t1, u1])
+}
+
+/// The U-VLC values of a pair in a row other than the first. Bit 10 of `offsets` is
+/// the `u_offset` flag of the first quad, bit 11 that of the second, the others are 0.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::inline_always,
+    reason = "values of at most 16 bits; per-pair hot path"
+)]
+#[inline(always)]
+fn decode_uvlc<V: VlcBits>(vlc: &mut V, offsets: u32, mut vlc_val: u32) -> [u32; 2] {
+    // The index is below 4096 and needs no bounds check.
+    let wide = UVLC_WIDE1[(offsets & 0xC00 | vlc_val & 0x3FF) as usize];
     if wide & WIDE_UVLC_FALLBACK == 0 {
         let _ = vlc.advance(wide & 0xF);
-        return Some([t0, (wide >> 8) & 0xFFF, t1, wide >> 20]);
+        return [(wide >> 8) & 0xFFF, wide >> 20];
     }
-    let uvlc_mode = pair_uvlc_mode(e0, e1);
+    let uvlc_mode = offsets >> 4;
     let mut uvlc_entry = u32::from(UVLC_TABLE1[((uvlc_mode + (vlc_val & 0x3F)) & 0xFF) as usize]);
     vlc_val = vlc.advance(uvlc_entry & 0x7);
     uvlc_entry >>= 3;
@@ -317,7 +391,7 @@ pub(super) fn decode_pair_symbols<const INLINE_REFILLS: bool, V: VlcBits>(
     let u0 = ((uvlc_entry & 0x7) + (tmp & !(0xFF_u32 << len))) as u16;
     let u1 = ((uvlc_entry >> 3) + (tmp >> len)) as u16;
 
-    Some([t0, u32::from(u0), t1, u32::from(u1)])
+    [u32::from(u0), u32::from(u1)]
 }
 
 /// Decodes the non-initial-row quad pair whose first quad starts at column

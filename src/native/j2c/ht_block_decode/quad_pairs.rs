@@ -4,7 +4,7 @@
 //! a pair of quads (serial: MEL and VLC), then their samples two quads at a time. The vector work
 //! of a pair does not depend on the next pair's symbols, so the core overlaps the two.
 
-use super::cleanup::{decode_initial_pair_symbols, decode_pair_symbols};
+use super::cleanup::{decode_dense_pair_symbols, decode_initial_pair_symbols, decode_pair_symbols};
 use super::magnitude::decode_magnitude_sign_pair_from_cleanup;
 use super::readers::{FlatBitReader, MelDecoder, VlcBits};
 use crate::native::math::{DequantParams, Simd, dequantize_word};
@@ -158,11 +158,86 @@ impl QuadOutput for DequantParams {
     }
 }
 
-/// The quad row at line `y` (0 for the first row, whose `uq` is as decoded): symbols, then
-/// samples, a pair of quads at a time; the vector kernel takes full groups of four columns, the
-/// per-quad code the last one or two quads. Leaves the cleanup scratch, `v_n` and output as the
-/// separate cleanup and magnitude/sign row functions do. The rows are sliced to their pairs up
-/// front, so the pair loop has hardly any bounds checks.
+/// The quad row at line `y`: [`decode_row_of`] for the kind of row it is. `joint` is that of
+/// [`joint_lookup_pays`].
+#[allow(
+    clippy::inline_always,
+    clippy::too_many_arguments,
+    reason = "row walker of the dispatched block decode, with its inputs explicit"
+)]
+#[inline(always)]
+pub(super) fn decode_quad_pair_row<S: Simd, V: VlcBits, O: QuadOutput>(
+    joint: bool,
+    simd: S,
+    output: O,
+    mel: &mut MelDecoder<'_>,
+    vlc: &mut V,
+    run: &mut i32,
+    magsgn: &mut FlatBitReader<'_>,
+    scratch: &mut [u16],
+    decoded_data: &mut [O::Sample],
+    v_n_scratch: &mut [u32],
+    missing_msbs: u32,
+    width: u32,
+    height: u32,
+    y: u32,
+    stride: u32,
+    sstr: usize,
+) -> Option<()> {
+    macro_rules! row {
+        ($kind:expr) => {
+            decode_row_of::<S, V, O, { $kind }>(
+                simd,
+                output,
+                mel,
+                vlc,
+                run,
+                magsgn,
+                scratch,
+                decoded_data,
+                v_n_scratch,
+                missing_msbs,
+                width,
+                height,
+                y,
+                stride,
+                sstr,
+            )
+        };
+    }
+    if y == 0 {
+        return row!(FIRST);
+    }
+    // Bit 0 of a `v_n` tells whether one of the two samples it stands for is significant. If all
+    // are, no quad has an empty context, and a pair takes one lookup.
+    let above = v_n_scratch.get(..=width as usize / 4 * 2)?;
+    if joint && above.iter().fold(1, |all, v| all & v) != 0 {
+        row!(DENSE)
+    } else {
+        row!(OTHER)
+    }
+}
+
+/// Coded bits a sample from which [`joint_lookup_pays`].
+const JOINT_BITS_PER_SAMPLE: u64 = 4;
+
+/// Whether the dense rows of a block of `width` x `height` samples, with a cleanup segment of
+/// `length` bytes, take the joint table: blocks of low rates decode faster without it.
+pub(super) fn joint_lookup_pays(length: usize, width: u32, height: u32) -> bool {
+    length as u64 * 8 >= JOINT_BITS_PER_SAMPLE * u64::from(width) * u64::from(height)
+}
+
+/// The kinds of quad rows, each with a pair loop of its own.
+const FIRST: u8 = 0;
+/// All above is significant.
+const DENSE: u8 = 1;
+const OTHER: u8 = 2;
+
+/// The quad row of the kind `KIND` at line `y` (0 for the first row, whose `uq` is as decoded):
+/// symbols, then samples, a pair of quads at a time; the vector kernel takes full groups of four
+/// columns, the per-quad code the last one or two quads. Leaves the cleanup scratch, `v_n` and
+/// output as the separate cleanup and magnitude/sign row functions do. The rows are sliced to
+/// their pairs up front, so the pair loop has hardly any bounds checks.
 #[allow(
     clippy::inline_always,
     clippy::too_many_arguments,
@@ -170,7 +245,7 @@ impl QuadOutput for DequantParams {
     reason = "row walker of the dispatched block decode, with its inputs explicit; 16-bit symbols"
 )]
 #[inline(always)]
-pub(super) fn decode_quad_pair_row<S: Simd, V: VlcBits, O: QuadOutput, const FIRST: bool>(
+fn decode_row_of<S: Simd, V: VlcBits, O: QuadOutput, const KIND: u8>(
     simd: S,
     output: O,
     mel: &mut MelDecoder<'_>,
@@ -200,7 +275,7 @@ pub(super) fn decode_quad_pair_row<S: Simd, V: VlcBits, O: QuadOutput, const FIR
     let row_offset = (y >> 1) as usize * sstr;
     let (above_rows, rest) = scratch.split_at_mut(row_offset);
     let symbols = rest.get_mut(..sstr)?;
-    let above: &[u16] = if FIRST {
+    let above: &[u16] = if KIND == FIRST {
         &[]
     } else {
         above_rows.get(row_offset - sstr..)?
@@ -231,7 +306,7 @@ pub(super) fn decode_quad_pair_row<S: Simd, V: VlcBits, O: QuadOutput, const FIR
         // One entry per pair, and one more for the carry: slicing to exactly that lets the pair
         // loop drop its bounds checks.
         let v_n = v_n_scratch.get_mut(..2 * full + 2)?.as_chunks_mut::<2>().0;
-        let above_pairs = if FIRST {
+        let above_pairs = if KIND == FIRST {
             Default::default()
         } else {
             above.get(..4 * full + 4)?.as_chunks::<4>().0
@@ -242,13 +317,15 @@ pub(super) fn decode_quad_pair_row<S: Simd, V: VlcBits, O: QuadOutput, const FIR
             // MagSgn bits: they are the symbols zero (and `u` one on the first row), when the
             // row above also leaves their context empty.
             let in_run = c_q == 0 && *run >= 4;
-            let [inf0, u0, inf1, u1] = if FIRST {
+            let [inf0, u0, inf1, u1] = if KIND == FIRST {
                 if in_run {
                     *run -= 4;
                     [0, 1, 0, 1]
                 } else {
                     decode_initial_pair_symbols::<true, _>(mel, vlc, run, &mut c_q, true)?
                 }
+            } else if KIND == DENSE {
+                decode_dense_pair_symbols(vlc, &mut c_q)
             } else {
                 let (here, next) = (above_pairs[index], above_pairs[index + 1]);
                 let table = [here[0], here[1], here[2], here[3], next[0]];
@@ -267,7 +344,7 @@ pub(super) fn decode_quad_pair_row<S: Simd, V: VlcBits, O: QuadOutput, const FIR
                 }
             };
             *pair = [inf0 as u16, u0 as u16, inf1 as u16, u1 as u16];
-            let (uq0, uq1) = if FIRST {
+            let (uq0, uq1) = if KIND == FIRST {
                 (u0, u1)
             } else {
                 let [above0, above1] = v_n[index];
@@ -316,7 +393,7 @@ pub(super) fn decode_quad_pair_row<S: Simd, V: VlcBits, O: QuadOutput, const FIR
     if x < width {
         // Width not a multiple of four: the one or two quads that are left.
         let second_quad = x + 2 < width;
-        let [inf0, u0, inf1, u1] = if FIRST {
+        let [inf0, u0, inf1, u1] = if KIND == FIRST {
             decode_initial_pair_symbols::<true, _>(mel, vlc, run, &mut c_q, second_quad)?
         } else {
             let above_at = |k: usize| u32::from(above.get(4 * full + k).copied().unwrap_or(0));
@@ -325,7 +402,7 @@ pub(super) fn decode_quad_pair_row<S: Simd, V: VlcBits, O: QuadOutput, const FIR
         let tail = tail_symbols.get_mut(..4)?;
         tail.copy_from_slice(&[inf0 as u16, u0 as u16, inf1 as u16, u1 as u16]);
         sp += 4;
-        let (uq0, uq1) = if FIRST {
+        let (uq0, uq1) = if KIND == FIRST {
             (u0, u1)
         } else {
             (

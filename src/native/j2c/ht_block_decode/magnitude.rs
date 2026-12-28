@@ -3,7 +3,7 @@
 use alloc::vec::Vec;
 
 use super::cleanup::{decode_cleanup_symbols_first_row, decode_cleanup_symbols_row};
-use super::quad_pairs::{MAX_VECTOR_MMSBP2, Raw, decode_quad_pair_row};
+use super::quad_pairs::{MAX_VECTOR_MMSBP2, Raw, decode_quad_pair_row, joint_lookup_pays};
 use super::readers::{
     FlatBitReader, FlatVlcReader, MelDecoder, ReverseBitReader, unstuff_magsgn, unstuff_vlc,
 };
@@ -330,54 +330,48 @@ pub(super) fn decode_cleanup_to_f32(
     output: DequantParams,
 ) -> Option<bool> {
     dispatch!(Level::new(), simd => {
-           fn run<S: Simd>(
-               simd: S,
-               coded_data: &[u8],
-               lcup: usize,
-               scup: usize,
-               out: &mut [f32],
-               missing_msbs: u32,
-               width: u32,
-               height: u32,
-               stride: u32,
-               sstr: usize,
-               scratch: &mut [u16],
-               v_n_scratch: &mut [u32],
-               magsgn_buffer: &mut Vec<u8>,
-               vlc_buffer: &mut Vec<u8>,
-               output: DequantParams,
-           ) -> Option<bool> {
-               if !S::HT_QUAD_PAIR {
-                   return Some(false);
-               }
-               prepare_cleanup_scratch(width, height, sstr, scratch, v_n_scratch)?;
-               let mut mel = MelDecoder::new(coded_data, lcup, scup);
-               let consumable = (width as usize).checked_mul(height as usize)?.checked_mul(4)?;
-               let flat = unstuff_magsgn(&coded_data[..lcup - scup], magsgn_buffer, consumable)?;
-               let mut magsgn = FlatBitReader::new(flat)?;
-               let mut run = mel.get_run()?;
-               let flat_vlc = unstuff_vlc(coded_data, lcup, scup, vlc_buffer)?;
-               let mut vlc = FlatVlcReader::new(flat_vlc)?;
-               for y in (0..height).step_by(2) {
-                   if y == 0 {
-    decode_quad_pair_row::<_, _, _, true>(
-                       simd, output, &mut mel, &mut vlc, &mut run, &mut magsgn, scratch, out,
-                       v_n_scratch, missing_msbs, width, height, y, stride, sstr,
-                   )
-    } else {
-    decode_quad_pair_row::<_, _, _, false>(
-                       simd, output, &mut mel, &mut vlc, &mut run, &mut magsgn, scratch, out,
-                       v_n_scratch, missing_msbs, width, height, y, stride, sstr,
-                   )
-    }?;
-               }
-               Some(true)
-           }
-           run(
-               simd, coded_data, lcup, scup, out, missing_msbs, width, height, stride, sstr,
-               scratch, v_n_scratch, magsgn_buffer, vlc_buffer, output,
-           )
-       })
+        fn run<S: Simd>(
+            simd: S,
+            coded_data: &[u8],
+            lcup: usize,
+            scup: usize,
+            out: &mut [f32],
+            missing_msbs: u32,
+            width: u32,
+            height: u32,
+            stride: u32,
+            sstr: usize,
+            scratch: &mut [u16],
+            v_n_scratch: &mut [u32],
+            magsgn_buffer: &mut Vec<u8>,
+            vlc_buffer: &mut Vec<u8>,
+            output: DequantParams,
+        ) -> Option<bool> {
+            if !S::HT_QUAD_PAIR {
+                return Some(false);
+            }
+            prepare_cleanup_scratch(width, height, sstr, scratch, v_n_scratch)?;
+            let mut mel = MelDecoder::new(coded_data, lcup, scup);
+            let consumable = (width as usize).checked_mul(height as usize)?.checked_mul(4)?;
+            let flat = unstuff_magsgn(&coded_data[..lcup - scup], magsgn_buffer, consumable)?;
+            let mut magsgn = FlatBitReader::new(flat)?;
+            let mut run = mel.get_run()?;
+            let flat_vlc = unstuff_vlc(coded_data, lcup, scup, vlc_buffer)?;
+            let mut vlc = FlatVlcReader::new(flat_vlc)?;
+            let joint = joint_lookup_pays(lcup, width, height);
+            for y in (0..height).step_by(2) {
+                decode_quad_pair_row(
+                    joint, simd, output, &mut mel, &mut vlc, &mut run, &mut magsgn, scratch, out,
+                    v_n_scratch, missing_msbs, width, height, y, stride, sstr,
+                )?;
+            }
+            Some(true)
+        }
+        run(
+            simd, coded_data, lcup, scup, out, missing_msbs, width, height, stride, sstr,
+            scratch, v_n_scratch, magsgn_buffer, vlc_buffer, output,
+        )
+    })
 }
 
 #[allow(
@@ -416,44 +410,26 @@ fn decode_phase_on<S: Simd>(
         // The VLC bits unstuffed once per block, then every row in one fused walk.
         let flat_vlc = unstuff_vlc(coded_data, lcup, scup, vlc_buffer)?;
         let mut vlc = FlatVlcReader::new(flat_vlc)?;
+        let joint = joint_lookup_pays(lcup, width, height);
         for y in (0..height).step_by(2) {
-            if y == 0 {
-                decode_quad_pair_row::<_, _, _, true>(
-                    simd,
-                    Raw,
-                    &mut mel,
-                    &mut vlc,
-                    &mut run,
-                    &mut magsgn,
-                    scratch,
-                    decoded_data,
-                    v_n_scratch,
-                    missing_msbs,
-                    width,
-                    height,
-                    y,
-                    stride,
-                    sstr,
-                )
-            } else {
-                decode_quad_pair_row::<_, _, _, false>(
-                    simd,
-                    Raw,
-                    &mut mel,
-                    &mut vlc,
-                    &mut run,
-                    &mut magsgn,
-                    scratch,
-                    decoded_data,
-                    v_n_scratch,
-                    missing_msbs,
-                    width,
-                    height,
-                    y,
-                    stride,
-                    sstr,
-                )
-            }?;
+            decode_quad_pair_row(
+                joint,
+                simd,
+                Raw,
+                &mut mel,
+                &mut vlc,
+                &mut run,
+                &mut magsgn,
+                scratch,
+                decoded_data,
+                v_n_scratch,
+                missing_msbs,
+                width,
+                height,
+                y,
+                stride,
+                sstr,
+            )?;
         }
         return Some(());
     }
