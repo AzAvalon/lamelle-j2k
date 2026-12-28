@@ -124,7 +124,9 @@ impl Decoder {
     /// image, writes, and the samples of each pixel.
     ///
     /// # Errors
-    /// As the decode functions, but for the buffer.
+    /// As the decode functions, but for the buffer. An image with a size can still be
+    /// [`Error::Unsupported`] for some of them: a region of samples deeper than 24 bits, or 16-bit
+    /// output of components of different depths.
     pub fn output_size(
         &mut self,
         data: &[u8],
