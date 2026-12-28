@@ -531,8 +531,9 @@ pub(crate) struct SubBand {
     pub(crate) storage_rect: IntRect,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum SubBandType {
+    #[default]
     LowLow = 0,
     HighLow = 1,
     LowHigh = 2,

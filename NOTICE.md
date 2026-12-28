@@ -17,8 +17,10 @@ lamelle-j2k is derived from the j2k crates 0.15.0 (JPEG 2000 and HTJ2K in Rust):
 
 From the same crates 0.15.1, under the same licence, come the budget of the packet structure of a
 decode and its constants (`src/native/j2c/work.rs`), the walk over the packets of a tile
-(`src/native/j2c/progression.rs` and the files below it), and the larger code-blocks of a tile without packets
-(`src/native/j2c/tile.rs`).
+(`src/native/j2c/progression.rs` and the files below it), the larger code-blocks of a tile without
+packets (`src/native/j2c/tile.rs`), the coding passes of a classic code-block on words of 16 columns
+(`src/native/j2c/bitplane`), and the ideas of the 32-byte unstuffing and of the joint table of the HT
+block decoder (`src/native/j2c/ht_block_decode`).
 
 The j2k crates are also the dev-dependency that makes the test fixtures (its encoder) and gives
 the reference pixels of the tests. It is not part of what this package distributes.

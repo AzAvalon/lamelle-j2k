@@ -111,6 +111,7 @@ pub const fn irreversible_midpoint_bit(
 }
 
 /// Sign-coding context and XOR bit indexed by packed cardinal-neighbor state.
+#[cfg(any(test, all(feature = "avx512", target_arch = "x86_64")))]
 #[rustfmt::skip]
 pub const SIGN_CONTEXT_LOOKUP: [(u8, u8); 256] = [
     (9,0), (10,0), (10,1), (0,0), (12,0), (13,0), (11,0), (0,0), (12,1), (11,1),
@@ -141,6 +142,7 @@ pub const SIGN_CONTEXT_LOOKUP: [(u8, u8); 256] = [
 ];
 
 /// Zero-coding contexts for LL and LH sub-bands.
+#[cfg(any(test, all(feature = "avx512", target_arch = "x86_64")))]
 #[rustfmt::skip]
 pub const ZERO_CTX_LL_LH_LOOKUP: [u8; 256] = [
     0, 3, 1, 3, 5, 7, 6, 7, 1, 3, 2, 3, 6, 7, 6, 7, 5, 7, 6, 7, 8, 8, 8, 8, 6,
@@ -157,6 +159,7 @@ pub const ZERO_CTX_LL_LH_LOOKUP: [u8; 256] = [
 ];
 
 /// Zero-coding contexts for HL sub-bands.
+#[cfg(test)]
 #[rustfmt::skip]
 pub const ZERO_CTX_HL_LOOKUP: [u8; 256] = [
     0, 5, 1, 6, 3, 7, 3, 7, 1, 6, 2, 6, 3, 7, 3, 7, 3, 7, 3, 7, 4, 7, 4, 7, 3,
@@ -173,6 +176,7 @@ pub const ZERO_CTX_HL_LOOKUP: [u8; 256] = [
 ];
 
 /// Zero-coding contexts for HH sub-bands.
+#[cfg(any(test, all(feature = "avx512", target_arch = "x86_64")))]
 #[rustfmt::skip]
 pub const ZERO_CTX_HH_LOOKUP: [u8; 256] = [
     0, 1, 3, 4, 1, 2, 4, 5, 3, 4, 6, 7, 4, 5, 7, 7, 1, 2, 4, 5, 2, 2, 5, 5, 4,

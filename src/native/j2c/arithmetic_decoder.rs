@@ -273,7 +273,12 @@ impl Default for ArithmeticDecoderContext {
 
 impl ArithmeticDecoderContext {
     pub(crate) const fn empty() -> Self {
-        Self(context_word(0, 0))
+        Self::at(0)
+    }
+
+    /// The table row `index` with 0 as the more probable symbol.
+    pub(crate) const fn at(index: usize) -> Self {
+        Self(context_word(index, 0))
     }
 
     #[allow(
@@ -283,23 +288,5 @@ impl ArithmeticDecoderContext {
     #[inline(always)]
     pub(crate) fn mps(self) -> u32 {
         (self.0 >> 16) & 1
-    }
-
-    #[allow(
-        clippy::inline_always,
-        reason = "MQ state transitions are measured per-symbol hot paths"
-    )]
-    #[inline(always)]
-    pub(crate) fn reset(&mut self) {
-        *self = Self::empty();
-    }
-
-    #[allow(
-        clippy::inline_always,
-        reason = "MQ state transitions are measured per-symbol hot paths"
-    )]
-    #[inline(always)]
-    pub(crate) fn reset_with_index(&mut self, index: u8) {
-        self.0 = context_word(usize::from(index), 0);
     }
 }
