@@ -258,6 +258,8 @@ pub struct Empty {
     pub tile_origin: (u32, u32),
     /// The step of each component's samples on the grid.
     pub sampling: Vec<(u8, u8)>,
+    /// Bits of each sample.
+    pub depth: u8,
     pub levels: u8,
     pub layers: u16,
     /// 9/7 instead of 5/3, HT blocks instead of classic ones.
@@ -281,6 +283,7 @@ impl Default for Empty {
             tile: (8, 8),
             tile_origin: (0, 0),
             sampling: vec![(1, 1)],
+            depth: 8,
             levels: 1,
             layers: 1,
             lossy: false,
@@ -313,7 +316,7 @@ impl Empty {
         }
         siz.extend(u16::try_from(self.sampling.len()).unwrap().to_be_bytes());
         for &(x, y) in &self.sampling {
-            siz.extend([7, x, y]);
+            siz.extend([self.depth - 1, x, y]);
         }
         let mut out = vec![0xFF, 0x4F];
         out.extend(segment(0x51, &siz));

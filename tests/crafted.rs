@@ -126,6 +126,33 @@ fn a_reduction_that_leaves_no_sample() {
     });
 }
 
+/// Whole images of any depth decode, regions only up to 24 bits: `output_size` gives the size of
+/// what any of them takes.
+#[test]
+fn the_size_of_an_image_deeper_than_24_bits() {
+    let stream = Empty {
+        depth: 26,
+        ..Empty::default()
+    };
+    let data = stream.bytes();
+    on_every_instruction_set(|| {
+        for reduce in [0, 1] {
+            let mut decoder = Decoder::new();
+            let size = decoder.output_size(&data, reduce, None).unwrap();
+            assert_eq!((size.width, size.height), (8 >> reduce, 8 >> reduce));
+            let mut bytes = [0; 64];
+            let mut words = [0; 64];
+            assert_eq!(decoder.decode_into(&data, reduce, &mut bytes, 8), Ok(size));
+            assert_eq!(
+                decoder.decode_into_u16(&data, reduce, &mut words, 8),
+                Ok(size)
+            );
+            let part = decoder.decode_region_into(&data, reduce, ONE, &mut bytes, 8);
+            assert_eq!(part, Err(Error::Unsupported));
+        }
+    });
+}
+
 /// The standard lets one component have no sample when others do: the image decodes.
 #[test]
 fn a_component_without_samples_in_an_image_that_has_some() {

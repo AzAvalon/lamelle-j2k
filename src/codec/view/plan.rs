@@ -7,7 +7,7 @@ use crate::base::{PixelFormat, Rect, Unsupported};
 use crate::codec::{
     J2kError, J2kReferenceGrid,
     backend::{ColorSpace, Image},
-    decode::{region_decode_uses_rows, resolve_u8_color_space},
+    decode::{region_decode_prefers_rows, resolve_u8_color_space},
 };
 use crate::native::RegionRowsBlocker;
 
@@ -258,7 +258,10 @@ fn plan_packed_region(
             .map_err(J2kError::from_native_decode_error)?;
         false
     } else {
-        region_decode_uses_rows(image, fmt, output)?
+        // The size of a picture does not depend on the route, and a decode of the whole image
+        // takes samples too deep for rows: they are no error here.
+        region_decode_prefers_rows(image, fmt, output)?
+            && image.validate_region_sample_layout(true).is_ok()
     };
     let supported = normalized
         || matches!(
