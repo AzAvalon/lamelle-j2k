@@ -142,6 +142,13 @@ fn seeds() {
             },
         ),
         (
+            "26-bits",
+            Empty {
+                depth: 26,
+                ..Empty::default()
+            },
+        ),
+        (
             "tiny-precincts",
             Empty {
                 extent: (256, 256),

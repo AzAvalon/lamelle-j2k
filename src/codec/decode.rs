@@ -232,24 +232,32 @@ pub(crate) fn decode_image_region_into_with_native_context<'a>(
     }
 }
 
-/// Region execution policy shared with the public planning query.
-pub(crate) fn region_decode_uses_rows(
+/// Region execution policy shared with the public planning query, which also plans images that
+/// only a decode of the whole takes.
+pub(crate) fn region_decode_prefers_rows(
     image: &Image<'_>,
     fmt: PixelFormat,
     roi: Rect,
 ) -> Result<bool, J2kError> {
-    let rows = match fmt {
-        PixelFormat::Rgb8 | PixelFormat::Rgba8 | PixelFormat::Gray8 => true,
+    match fmt {
+        PixelFormat::Rgb8 | PixelFormat::Rgba8 | PixelFormat::Gray8 => Ok(true),
         PixelFormat::Rgb16 | PixelFormat::Rgba16 | PixelFormat::Gray16 => {
-            region_rows_preferred_u16(image, fmt, roi)
+            Ok(region_rows_preferred_u16(image, fmt, roi))
         }
-        _ => {
-            return Err(Unsupported {
-                what: "pixel format is not yet supported by j2k",
-            }
-            .into());
+        _ => Err(Unsupported {
+            what: "pixel format is not yet supported by j2k",
         }
-    };
+        .into()),
+    }
+}
+
+/// Whether a decode of `roi` goes by rows, or why it takes no region of `image`.
+fn region_decode_uses_rows(
+    image: &Image<'_>,
+    fmt: PixelFormat,
+    roi: Rect,
+) -> Result<bool, J2kError> {
+    let rows = region_decode_prefers_rows(image, fmt, roi)?;
     image
         .validate_region_sample_layout(rows)
         .map_err(J2kError::from_native_decode_error)?;
