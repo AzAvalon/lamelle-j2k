@@ -3,7 +3,6 @@
 use super::super::build::{CodeBlock, SubBandType};
 use super::super::codestream::CodeBlockStyle;
 use super::super::decode::{DecompositionStorage, TileDecodeContext};
-use super::observer::{J2kDecodeObserver, NoJ2kDecodeStats};
 use super::schedule::{decode_code_block_segments_inner, decode_inner};
 use super::state::BitPlaneDecodeContext;
 use crate::native::J2kCodeBlockSegment;
@@ -33,6 +32,9 @@ pub(crate) fn decode(
         total_bitplanes,
         strict,
     )?;
+    if tile_ctx.bit_plane_decode_context.is_empty() {
+        return Ok(());
+    }
     decode_inner(
         code_block,
         storage,
@@ -62,42 +64,6 @@ pub(crate) fn decode_code_block_segments_validated(
     strict: bool,
     ctx: &mut BitPlaneDecodeContext,
 ) -> Result<()> {
-    let mut observer = NoJ2kDecodeStats;
-    decode_code_block_segments_validated_with_observer(
-        data,
-        segments,
-        width,
-        height,
-        missing_bit_planes,
-        number_of_coding_passes,
-        total_bitplanes,
-        sub_band_type,
-        code_block_style,
-        strict,
-        ctx,
-        &mut observer,
-    )
-}
-
-#[allow(
-    clippy::too_many_arguments,
-    clippy::trivially_copy_pass_by_ref,
-    reason = "the observer adapter preserves the validated boundary without reallocating a hot job"
-)]
-pub(super) fn decode_code_block_segments_validated_with_observer<O: J2kDecodeObserver>(
-    data: &[u8],
-    segments: &[J2kCodeBlockSegment],
-    width: u32,
-    height: u32,
-    missing_bit_planes: u8,
-    number_of_coding_passes: u8,
-    total_bitplanes: u8,
-    sub_band_type: SubBandType,
-    code_block_style: &CodeBlockStyle,
-    strict: bool,
-    ctx: &mut BitPlaneDecodeContext,
-    observer: &mut O,
-) -> Result<()> {
     ctx.reset_for_job(
         width,
         height,
@@ -109,11 +75,12 @@ pub(super) fn decode_code_block_segments_validated_with_observer<O: J2kDecodeObs
         strict,
     )?;
 
-    if number_of_coding_passes == 0 || ctx.bitplanes == 0 {
+    if number_of_coding_passes == 0 || ctx.bitplanes == 0 || ctx.is_empty() {
+        ctx.clear_coefficients();
         return Ok(());
     }
 
-    decode_code_block_segments_inner(data, segments, number_of_coding_passes, ctx, observer)
+    decode_code_block_segments_inner(data, segments, number_of_coding_passes, ctx)
         .ok_or(DecodingError::CodeBlockDecodeFailure)?;
 
     Ok(())
