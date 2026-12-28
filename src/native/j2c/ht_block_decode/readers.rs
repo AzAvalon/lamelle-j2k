@@ -431,12 +431,19 @@ impl<'a> ReverseBitReader<'a> {
 /// so a clamped fetch past the end sees only padding.
 const FLAT_MAGSGN_PADDING: usize = 16;
 
+/// Bytes past the last one that [`unstuff_magsgn`] keeps: room for the 33 bytes of a block that
+/// starts there.
+const FLAT_MAGSGN_SPARE: usize = 40;
+
+/// Bytes shifted at once.
+const FLAT_MAGSGN_BLOCK: usize = 32;
+
 /// Bytes of unstuffed `MagSgn` data a block of `samples` can consume, plus
 /// padding. Each sample consumes at most 32 bits and peeks one more.
 pub(super) fn flat_magsgn_capacity(samples: usize) -> crate::native::Result<usize> {
     samples
         .checked_mul(4)
-        .and_then(|bytes| bytes.checked_add(8 + FLAT_MAGSGN_PADDING))
+        .and_then(|bytes| bytes.checked_add(FLAT_MAGSGN_SPARE))
         .ok_or(crate::native::ValidationError::ImageTooLarge.into())
 }
 
@@ -445,10 +452,14 @@ pub(super) fn flat_magsgn_capacity(samples: usize) -> crate::native::Result<usiz
 /// [`ForwardBitReader`] reads past the end of the segment, so every fetch
 /// returns the same bits. Only the first `consumable` bytes can be read by a
 /// block, so a longer (malformed) segment stops there.
+///
+/// Between two `0xFF` bytes every byte moves by the same number of bits, so whole blocks do.
 #[allow(
     clippy::cast_possible_truncation,
-    reason = "the low byte of the bit accumulator is emitted on purpose"
+    clippy::inline_always,
+    reason = "low bytes on purpose; compiled for the caller's instruction set"
 )]
+#[inline(always)]
 pub(super) fn unstuff_magsgn<'a>(
     src: &[u8],
     out: &'a mut Vec<u8>,
@@ -457,25 +468,56 @@ pub(super) fn unstuff_magsgn<'a>(
     const LOW_SEVEN: u64 = 0x7F7F_7F7F_7F7F_7F7F;
     const ONES: u64 = 0x0101_0101_0101_0101;
     const HIGH: u64 = 0x8080_8080_8080_8080;
-    let required = consumable.checked_add(8 + FLAT_MAGSGN_PADDING)?;
+    // Bit 7 of each byte is set where that byte is 0xFF.
+    let ff_bytes = |word: u64| ((word & LOW_SEVEN) + ONES) & word & HIGH;
+    let required = consumable.checked_add(FLAT_MAGSGN_SPARE)?;
     if out.capacity() < required {
         return None;
     }
-    out.clear();
-    let mut acc = 0_u64;
-    let mut bits = 0_u32;
+    if out.len() < required {
+        out.resize(required, 0);
+    }
+    // The bits written, and those of the last byte that is not full, the others zero.
+    let mut position = 0_usize;
+    let mut pending = 0_u8;
     let mut unstuff = false;
     let mut index = 0usize;
-    while index < src.len() && out.len() < consumable {
-        if !unstuff && let Some(chunk) = src.get(index..index + 8) {
-            let word = u64::from_le_bytes(chunk.try_into().ok()?);
-            // Bit 7 of each byte is set where that byte is 0xFF.
-            let ff = ((word & LOW_SEVEN) + ONES) & word & HIGH;
+    while index < src.len() && position / 8 < consumable {
+        let (at, bits) = (position / 8, (position % 8) as u32);
+        // What a byte gives to the next one of `out`.
+        let carried = |byte: u8| byte >> 1 >> (7 - bits);
+        if !unstuff
+            && let Some(block) = src
+                .get(index..)
+                .and_then(<[u8]>::first_chunk::<{ FLAT_MAGSGN_BLOCK + 1 }>)
+        {
+            out[at] = pending | block[0] << bits;
+            let shifted = out[at + 1..].first_chunk_mut::<FLAT_MAGSGN_BLOCK>()?;
+            let mut any_ff = false;
+            for ((out, &before), &byte) in shifted.iter_mut().zip(block).zip(&block[1..]) {
+                *out = byte << bits | carried(before);
+                any_ff |= before == 0xFF;
+            }
+            let mut taken = FLAT_MAGSGN_BLOCK;
+            if any_ff {
+                taken = block.iter().position(|&byte| byte == 0xFF)? + 1;
+                unstuff = true;
+            }
+            pending = carried(block[taken - 1]);
+            position += 8 * taken;
+            index += taken;
+            continue;
+        }
+        if !unstuff && let Some(&chunk) = src.get(index..).and_then(<[u8]>::first_chunk::<8>) {
+            let word = u64::from_le_bytes(chunk);
+            let ff = ff_bytes(word);
             if ff & (HIGH >> 8) == 0 {
                 // No stuffing inside the first seven bytes: all 64 bits
-                // are data, appended after the `bits` pending bits.
-                out.extend_from_slice(&(acc | (word << bits)).to_le_bytes());
-                acc = if bits == 0 { 0 } else { word >> (64 - bits) };
+                // are data, appended after the pending bits.
+                let bytes = (u64::from(pending) | word << bits).to_le_bytes();
+                *out[at..].first_chunk_mut::<8>()? = bytes;
+                pending = carried(chunk[7]);
+                position += 64;
                 unstuff = ff >> 63 != 0;
                 index += 8;
                 continue;
@@ -483,22 +525,26 @@ pub(super) fn unstuff_magsgn<'a>(
         }
         let byte = src[index];
         index += 1;
-        let data = if unstuff { byte & 0x7F } else { byte };
-        acc |= u64::from(data) << bits;
-        bits += 8 - u32::from(unstuff);
+        let (data, count) = if unstuff { (byte & 0x7F, 7) } else { (byte, 8) };
+        let both = u32::from(pending) | u32::from(data) << bits;
         unstuff = byte == 0xFF;
-        while bits >= 8 {
-            out.push(acc as u8);
-            acc >>= 8;
-            bits -= 8;
+        position += count;
+        if bits as usize + count >= 8 {
+            out[at] = both as u8;
+            pending = (both >> 8) as u8;
+        } else {
+            pending = both as u8;
         }
     }
-    if bits > 0 {
-        out.push((acc | (u64::MAX << bits)) as u8);
+    let mut end = position / 8;
+    if !position.is_multiple_of(8) {
+        out[end] = pending | u8::MAX << (position % 8);
+        end += 1;
     }
-    out.truncate(consumable);
-    out.resize(out.len() + 8 + FLAT_MAGSGN_PADDING, 0xFF);
-    Some(out.as_slice())
+    let end = end.min(consumable);
+    let padded = end + 8 + FLAT_MAGSGN_PADDING;
+    out[end..padded].fill(0xFF);
+    Some(&out[..padded])
 }
 
 /// `MagSgn` bits read at absolute bit positions from an unstuffed buffer.
@@ -768,5 +814,66 @@ impl VlcBits for FlatVlcReader<'_> {
         self.tmp >>= entry & 0x3F;
         self.bits -= entry & 0x7;
         self.tmp as u32
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unstuff_magsgn;
+
+    /// A byte at a time, by Clause 7.1.2.
+    fn reference(src: &[u8], consumable: usize) -> Vec<u8> {
+        let mut bits = Vec::new();
+        let mut after_ff = false;
+        for &byte in src {
+            for bit in 0..if after_ff { 7 } else { 8 } {
+                bits.push(byte >> bit & 1);
+            }
+            after_ff = byte == 0xFF;
+        }
+        let mut out: Vec<u8> = bits
+            .chunks(8)
+            .map(|bits| {
+                (0..8).fold(0, |byte, at| {
+                    byte | bits.get(at).copied().unwrap_or(1) << at
+                })
+            })
+            .collect();
+        out.truncate(consumable);
+        out.resize(out.len() + 24, 0xFF);
+        out
+    }
+
+    #[test]
+    fn magsgn_bytes_lose_their_stuffed_bits() {
+        let mut state = 7_u64;
+        let mut below = |bound: u64| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (state >> 33) % bound
+        };
+        let mut buffer = Vec::with_capacity(4096);
+        // All of them take Miri longer than its limit in CI.
+        let rounds = if cfg!(miri) { 40 } else { 4000 };
+        for round in 0..rounds {
+            let every = [2, 5, 40, 300][round % 4];
+            let len = below(400);
+            let src: Vec<u8> = (0..len)
+                .map(|_| {
+                    if below(every) == 0 {
+                        0xFF
+                    } else {
+                        u8::try_from(below(256)).unwrap()
+                    }
+                })
+                .collect();
+            let consumable = usize::try_from(below(500)).unwrap();
+            assert_eq!(
+                unstuff_magsgn(&src, &mut buffer, consumable).unwrap(),
+                reference(&src, consumable),
+                "{src:?} {consumable}"
+            );
+        }
     }
 }
