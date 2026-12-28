@@ -13,7 +13,7 @@ use super::{
     should_decode_classic_sub_band_in_parallel, stored_placement, tier1_code_blocks,
 };
 use crate::native::backend::{j2k_code_block_reconstruction, j2k_sub_band_reconstruction};
-use crate::native::j2c::bitplane::{Coefficient, MidpointReconstructor};
+use crate::native::j2c::bitplane::{MidpointReconstructor, Row, SignMagnitude};
 use crate::native::j2c::build::CodeBlockCoding;
 
 use crate::native::{J2kCodeBlockSegment, J2kCodeBlockStyle, J2kSubBandType};
@@ -262,18 +262,12 @@ pub(super) fn decode_sub_band_classic_blocks(
                     &mut storage.coefficients[sub_band.coefficients.clone()],
                     output_stride,
                     |values, out_row| {
-                        for (values, out) in values.chunks(64).zip(out_row.chunks_mut(64)) {
-                            let mut row = [Coefficient::default(); 64];
-                            for (coefficient, &value) in row.iter_mut().zip(values) {
-                                *coefficient = Coefficient::from_sign_magnitude(value);
-                            }
-                            midpoint.reconstruct_row(
-                                &row[..values.len()],
-                                out,
-                                dequantization_step,
-                                irreversible_midpoint,
-                            );
-                        }
+                        midpoint.reconstruct_row(
+                            values,
+                            out_row,
+                            dequantization_step,
+                            irreversible_midpoint,
+                        );
                     },
                 )?;
                 continue;
@@ -293,17 +287,42 @@ pub(super) fn decode_sub_band_classic_blocks(
                 code_block.number_of_coding_passes,
                 component_info.roi_shift,
             );
-            placement.store_rows(
-                tile_ctx.bit_plane_decode_context.coefficient_rows(),
-                base_store,
-                output_stride,
-                |coefficients, out_row| {
-                    midpoint.reconstruct_row(
-                        coefficients,
-                        out_row,
-                        dequantization_step,
-                        irreversible_midpoint,
-                    );
+            tile_ctx.bit_plane_decode_context.for_each_row(
+                placement.source_rows(),
+                |number, row| match row {
+                    Row::Zero(row) => {
+                        placement.store_row(number, row, base_store, output_stride, |_, out| {
+                            out.fill(0.0);
+                        })
+                    }
+                    Row::Narrow(row) => placement.store_row(
+                        number,
+                        row,
+                        base_store,
+                        output_stride,
+                        |coefficients, out| {
+                            midpoint.reconstruct_row(
+                                coefficients,
+                                out,
+                                dequantization_step,
+                                irreversible_midpoint,
+                            );
+                        },
+                    ),
+                    Row::Wide(row) => placement.store_row(
+                        number,
+                        row,
+                        base_store,
+                        output_stride,
+                        |coefficients, out| {
+                            midpoint.reconstruct_row(
+                                coefficients,
+                                out,
+                                dequantization_step,
+                                irreversible_midpoint,
+                            );
+                        },
+                    ),
                 },
             )?;
         }
@@ -356,22 +375,40 @@ fn decode_sub_band_classic_blocks_i64(
                 code_block.number_of_coding_passes,
                 component_info.roi_shift,
             );
-            placement.store_rows(
-                tile_ctx.bit_plane_decode_context.coefficient_rows(),
-                base_store,
-                output_stride,
-                |coefficients, out_row| {
-                    for (output, coefficient) in
-                        out_row.iter_mut().zip(coefficients.iter().copied())
-                    {
-                        *output = apply_roi_maxshift_inverse_i64(
-                            midpoint.reconstruct_reversible(coefficient),
-                            component_info.roi_shift,
-                        );
+            let roi_shift = component_info.roi_shift;
+            tile_ctx.bit_plane_decode_context.for_each_row(
+                placement.source_rows(),
+                |number, row| match row {
+                    Row::Zero(row) => {
+                        placement.store_row(number, row, base_store, output_stride, |_, out| {
+                            out.fill(0);
+                        })
+                    }
+                    Row::Narrow(row) => {
+                        placement.store_row(number, row, base_store, output_stride, |row, out| {
+                            reconstruct_integers(midpoint, roi_shift, row, out);
+                        })
+                    }
+                    Row::Wide(row) => {
+                        placement.store_row(number, row, base_store, output_stride, |row, out| {
+                            reconstruct_integers(midpoint, roi_shift, row, out);
+                        })
                     }
                 },
             )?;
         }
     }
     Ok(())
+}
+
+fn reconstruct_integers<S: SignMagnitude>(
+    midpoint: MidpointReconstructor,
+    roi_shift: u8,
+    coefficients: &[S],
+    out: &mut [i64],
+) {
+    for (output, &coefficient) in out.iter_mut().zip(coefficients) {
+        *output =
+            apply_roi_maxshift_inverse_i64(midpoint.reconstruct_reversible(coefficient), roi_shift);
+    }
 }

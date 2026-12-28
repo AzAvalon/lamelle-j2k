@@ -2,12 +2,15 @@
 
 use alloc::vec::Vec;
 use core::mem::size_of;
+use core::ops::Range;
 
 use super::super::build::{CodeBlock, SubBandType};
 use super::super::codestream::CodeBlockStyle;
-use super::grid::{Grid, Shape};
+use super::grid::{Grid, ROWS, Shape};
 use super::neighbours::{Contexts, INITIAL};
+use super::planes::assemble;
 use crate::native::error::{DecodingError, Result, ValidationError, bail};
+use crate::native::math::{Level, dispatch};
 use crate::native::{
     DEFAULT_MAX_DECODE_BYTES, checked_decode_usize_product2, try_reserve_decode_elements,
     try_resize_decode_elements,
@@ -18,32 +21,97 @@ use crate::native::{
 #[allow(clippy::cast_possible_truncation, reason = "u64 is eight bytes")]
 pub(crate) const BITPLANE_BIT_SIZE: u32 = size_of::<u64>() as u32 * 8 - 1;
 
-/// Sign in bit 63, magnitude in bits 0-62.
-#[derive(Copy, Clone, Debug, Default)]
-pub(crate) struct Coefficient(u64);
+/// A decoded coefficient: the sign in the top bit, 1 for negative, and the magnitude below.
+pub(crate) trait SignMagnitude: Copy + Default {
+    /// The bit of the sign.
+    const SIGN: u32;
 
-impl Coefficient {
-    #[allow(clippy::trivially_copy_pass_by_ref, reason = "stable accessor")]
-    pub(crate) fn get_i64(&self) -> i64 {
-        let mut magnitude = (self.0 & !(1_u64 << 63)).cast_signed();
-        // Map sign (0 for positive, 1 for negative) to 1, -1.
-        magnitude *= 1 - 2 * i64::from(self.0 >> 63 != 0);
-        magnitude
+    fn new(magnitude: u64, negative: bool) -> Self;
+
+    /// With the bits of `byte` set from bit `shift` on.
+    fn with_bits(self, byte: u8, shift: u32) -> Self;
+
+    /// The sign in bit 63.
+    fn wide(self) -> u64;
+
+    /// The sign in bit 31, for a magnitude below 2^31.
+    fn narrow(self) -> u32;
+
+    fn signed(self) -> i64 {
+        let wide = self.wide();
+        let magnitude = (wide & !(1 << 63)).cast_signed();
+        if wide >> 63 == 0 {
+            magnitude
+        } else {
+            -magnitude
+        }
+    }
+}
+
+impl SignMagnitude for u32 {
+    const SIGN: u32 = 31;
+
+    #[inline(always)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "the magnitude is below 2^31"
+    )]
+    fn new(magnitude: u64, negative: bool) -> Self {
+        magnitude as u32 | Self::from(negative) << Self::SIGN
     }
 
-    /// From the sign in bit 31 and the magnitude below, as the AVX-512 lanes write them.
-    pub(crate) fn from_sign_magnitude(value: u32) -> Self {
-        let value = u64::from(value);
-        Self((value & 0x7FFF_FFFF) | (value >> 31) << 63)
+    #[inline(always)]
+    fn with_bits(self, byte: u8, shift: u32) -> Self {
+        // The bits past the sign are zeros.
+        self | Self::from(byte) << (shift % Self::BITS)
     }
 
-    pub(super) fn from_bits(bits: u64) -> Self {
-        Self(bits)
+    #[inline(always)]
+    fn wide(self) -> u64 {
+        u64::from(self & 0x7FFF_FFFF) | u64::from(self >> 31) << 63
     }
 
-    pub(crate) fn to_bits(self) -> u64 {
-        self.0
+    #[inline(always)]
+    fn narrow(self) -> u32 {
+        self
     }
+}
+
+impl SignMagnitude for u64 {
+    const SIGN: u32 = 63;
+
+    #[inline(always)]
+    fn new(magnitude: u64, negative: bool) -> Self {
+        magnitude | Self::from(negative) << Self::SIGN
+    }
+
+    #[inline(always)]
+    fn with_bits(self, byte: u8, shift: u32) -> Self {
+        self | Self::from(byte) << (shift % Self::BITS)
+    }
+
+    #[inline(always)]
+    fn wide(self) -> u64 {
+        self
+    }
+
+    #[inline(always)]
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "the magnitude is below 2^31"
+    )]
+    fn narrow(self) -> u32 {
+        self as u32 | (self >> 32) as u32 & 1 << 31
+    }
+}
+
+/// A row of a decoded code-block.
+pub(crate) enum Row<'a> {
+    /// All zeros, as the slice is.
+    Zero(&'a [u32]),
+    /// At most 31 bit-planes.
+    Narrow(&'a [u32]),
+    Wide(&'a [u64]),
 }
 
 #[derive(Default)]
@@ -119,8 +187,10 @@ pub(crate) struct BitPlaneDecodeContext {
     pub(super) planes: Vec<u64>,
     /// The bit of the last of `planes`.
     pub(super) lowest_plane: u32,
-    /// The decoded coefficients, row after row.
-    pub(super) coefficients: Vec<Coefficient>,
+    /// The coefficients of a stripe, where the block has at most 31 bit-planes.
+    narrow: Vec<u32>,
+    /// The same where it has more.
+    wide: Vec<u64>,
     /// The code-block style for the current code-block.
     pub(super) style: CodeBlockStyle,
     /// The number of bitplanes (minus implicitly missing bitplanes) to decode.
@@ -137,9 +207,10 @@ pub(crate) struct BitPlaneDecodeContext {
 
 /// Bytes of the workspace of `width` x `height` blocks.
 pub(crate) fn classic_decode_workspace_bytes(width: u32, height: u32) -> Result<usize> {
-    let coefficients = checked_decode_usize_product2(width as usize, height as usize)?;
+    let stripe = checked_decode_usize_product2(width as usize, ROWS)?;
     let mut bytes = 0;
-    include_capacity::<Coefficient>(&mut bytes, coefficients)?;
+    include_capacity::<u32>(&mut bytes, stripe)?;
+    include_capacity::<u64>(&mut bytes, stripe)?;
     if let Some(shape) = Shape::new(width, height) {
         include_capacity::<u8>(&mut bytes, Grid::bytes(shape)?)?;
         include_capacity::<u64>(&mut bytes, most_plane_words(shape)?)?;
@@ -159,18 +230,21 @@ impl BitPlaneDecodeContext {
     /// Allocate a workspace able to decode `width` x `height` blocks.
     pub(crate) fn prepare(&mut self, width: u32, height: u32) -> Result<()> {
         self.planes.clear();
+        self.narrow.clear();
+        self.wide.clear();
         if let Some(shape) = Shape::new(width, height) {
             self.grid.reset(shape)?;
             try_reserve_decode_elements(&mut self.planes, most_plane_words(shape)?)?;
         }
-        self.coefficients.clear();
-        let coefficients = checked_decode_usize_product2(width as usize, height as usize)?;
-        try_reserve_decode_elements(&mut self.coefficients, coefficients)
+        let stripe = checked_decode_usize_product2(width as usize, ROWS)?;
+        try_reserve_decode_elements(&mut self.narrow, stripe)?;
+        try_reserve_decode_elements(&mut self.wide, stripe)
     }
 
     pub(crate) fn allocated_bytes(&self) -> Result<usize> {
         let mut bytes = self.grid.allocated_bytes();
-        include_capacity::<Coefficient>(&mut bytes, self.coefficients.capacity())?;
+        include_capacity::<u32>(&mut bytes, self.narrow.capacity())?;
+        include_capacity::<u64>(&mut bytes, self.wide.capacity())?;
         include_capacity::<u64>(&mut bytes, self.planes.capacity())?;
         Ok(bytes)
     }
@@ -214,10 +288,7 @@ impl BitPlaneDecodeContext {
             bail!(DecodingError::TooManyCodingPasses);
         }
 
-        let Some(shape) = Shape::new(width, height) else {
-            self.coefficients.clear();
-            return Ok(());
-        };
+        let shape = Shape::new(width, height).ok_or(DecodingError::CodeBlockDecodeFailure)?;
         self.grid.reset(shape)?;
         // The first bit-plane only has a cleanup pass, the others three passes.
         let passes = number_of_coding_passes.min(self.max_coding_passes);
@@ -228,12 +299,6 @@ impl BitPlaneDecodeContext {
             &mut self.planes,
             checked_decode_usize_product2(shape.words(), usize::from(planes))?,
             0,
-        )?;
-        // Every coefficient is written after the passes: what the last block left does not matter.
-        try_resize_decode_elements(
-            &mut self.coefficients,
-            checked_decode_usize_product2(shape.width, shape.height)?,
-            Coefficient::default(),
         )
     }
 
@@ -262,18 +327,45 @@ impl BitPlaneDecodeContext {
         )
     }
 
-    /// Whether the block has no samples.
-    pub(super) fn is_empty(&self) -> bool {
-        self.coefficients.is_empty()
-    }
-
-    /// The coefficients of a block without passes.
-    pub(super) fn clear_coefficients(&mut self) {
-        self.coefficients.fill(Coefficient::default());
-    }
-
-    pub(crate) fn coefficient_rows(&self) -> impl Iterator<Item = &[Coefficient]> {
-        self.coefficients.chunks_exact(self.grid.shape.width.max(1))
+    /// Give `take` the decoded rows `rows` with their numbers.
+    pub(crate) fn for_each_row(
+        &mut self,
+        rows: Range<usize>,
+        mut take: impl FnMut(usize, Row<'_>) -> Result<()>,
+    ) -> Result<()> {
+        let shape = self.grid.shape;
+        let rows = rows.start..rows.end.min(shape.height);
+        let narrow = self.bitplanes <= 31;
+        let len = checked_decode_usize_product2(shape.width, ROWS)?;
+        if narrow {
+            try_resize_decode_elements(&mut self.narrow, len, 0)?;
+        } else {
+            try_resize_decode_elements(&mut self.wide, len, 0)?;
+        }
+        for stripe in rows.start / ROWS..rows.end.div_ceil(ROWS) {
+            let any = dispatch!(Level::new(), simd => {
+                let _ = simd;
+                if narrow {
+                    assemble(&self.grid, &self.planes, self.lowest_plane, stripe, &mut self.narrow)
+                } else {
+                    assemble(&self.grid, &self.planes, self.lowest_plane, stripe, &mut self.wide)
+                }
+            });
+            for row in rows.start.max(stripe * ROWS)..rows.end.min((stripe + 1) * ROWS) {
+                let range = (row % ROWS) * shape.width..(row % ROWS + 1) * shape.width;
+                take(
+                    row,
+                    if narrow && !any {
+                        Row::Zero(&self.narrow[range])
+                    } else if narrow {
+                        Row::Narrow(&self.narrow[range])
+                    } else {
+                        Row::Wide(&self.wide[range])
+                    },
+                )?;
+            }
+        }
+        Ok(())
     }
 
     /// Midpoint reconstruction for this code block's decoded coefficients.

@@ -7,7 +7,6 @@ use super::super::build::{CodeBlock, SubBandType};
 use super::super::decode::DecompositionStorage;
 use super::neighbours::INITIAL;
 use super::passes::{PassKind, coding_pass};
-use super::planes::assemble;
 use super::state::{
     BitPlaneDecodeBuffers, BitPlaneDecodeContext, extend_preallocated, push_preallocated,
 };
@@ -110,7 +109,6 @@ pub(super) fn decode_inner(
             )?;
         }
     }
-    finish(ctx);
     Some(())
 }
 
@@ -123,19 +121,6 @@ fn decode_segment(ctx: &mut BitPlaneDecodeContext, segment: &Segment<'_>) -> Opt
         let _ = simd;
         run_segment(ctx, segment)
     })
-}
-
-/// The decoded bits as coefficients, once every pass has run.
-fn finish(ctx: &mut BitPlaneDecodeContext) {
-    dispatch!(Level::new(), simd => {
-        let _ = simd;
-        assemble(
-            &ctx.grid,
-            &ctx.planes,
-            ctx.lowest_plane,
-            &mut ctx.coefficients,
-        );
-    });
 }
 
 /// A local that makes its function realign the stack pointer to 4 KiB; see [`run_segment`].
@@ -265,6 +250,5 @@ pub(super) fn decode_code_block_segments_inner(
     if expected_start != number_of_coding_passes {
         return None;
     }
-    finish(ctx);
     Some(())
 }

@@ -5,6 +5,7 @@ use super::{
     add_roi_shift_to_bitplanes, bail, internal_j2k_code_block_style, internal_j2k_sub_band_type,
     j2c,
 };
+use crate::native::j2c::bitplane::Row;
 
 /// Reusable scratch for scalar classic J2K code-block decoding.
 #[derive(Default)]
@@ -82,14 +83,12 @@ fn decode_j2k_code_block_scalar_with_workspace_inner(
     )?;
 
     write_j2k_code_block_output(
-        &workspace.bit_plane_decode_context,
+        &mut workspace.bit_plane_decode_context,
         job,
         layout,
         output,
         irreversible_midpoint,
-    );
-
-    Ok(())
+    )
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -120,26 +119,23 @@ pub(super) fn checked_code_block_output_layout(
 }
 
 fn write_j2k_code_block_output(
-    decode_context: &j2c::bitplane::BitPlaneDecodeContext,
+    decode_context: &mut j2c::bitplane::BitPlaneDecodeContext,
     job: J2kCodeBlockDecodeJob<'_>,
     layout: CodeBlockOutputLayout,
     output: &mut [f32],
     irreversible_midpoint: bool,
-) {
+) -> Result<()> {
     let midpoint =
         decode_context.midpoint_reconstructor(job.number_of_coding_passes, job.roi_shift);
-    for (row_idx, coeff_row) in decode_context
-        .coefficient_rows()
-        .enumerate()
-        .take(job.height as usize)
-    {
-        let row_start = row_idx * job.output_stride;
-        let output_row = &mut output[row_start..row_start + layout.stride];
-        midpoint.reconstruct_row(
-            coeff_row,
-            output_row,
-            job.dequantization_step,
-            irreversible_midpoint,
-        );
-    }
+    let step = job.dequantization_step;
+    decode_context.for_each_row(0..job.height as usize, |number, row| {
+        let start = number * job.output_stride;
+        let output = &mut output[start..start + layout.stride];
+        match row {
+            Row::Zero(_) => output.fill(0.0),
+            Row::Narrow(row) => midpoint.reconstruct_row(row, output, step, irreversible_midpoint),
+            Row::Wide(row) => midpoint.reconstruct_row(row, output, step, irreversible_midpoint),
+        }
+        Ok(())
+    })
 }
