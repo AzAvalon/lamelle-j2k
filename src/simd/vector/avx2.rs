@@ -441,9 +441,11 @@ impl<const WIDE: bool> Simd for Avx2<WIDE> {
             let positions =
                 _mm256_add_epi32(offsets, pair((first & 7) as u32, (second & 7) as u32));
             let indices = _mm256_add_epi32(
-                _mm256_mullo_epi32(
+                _mm256_shuffle_epi8(
                     _mm256_srli_epi32::<3>(positions),
-                    _mm256_set1_epi32(0x0101_0101),
+                    _mm256_broadcastsi128_si256(_mm_setr_epi8(
+                        0, 0, 0, 0, 4, 4, 4, 4, 8, 8, 8, 8, 12, 12, 12, 12,
+                    )),
                 ),
                 _mm256_set1_epi32(0x0302_0100),
             );
@@ -539,9 +541,11 @@ impl<const WIDE: bool> Simd for Avx2<WIDE> {
             let positions =
                 _mm256_add_epi32(offsets, pair((first & 7) as u32, (second & 7) as u32));
             let indices = _mm256_add_epi32(
-                _mm256_mullo_epi32(
+                _mm256_shuffle_epi8(
                     _mm256_srli_epi32::<3>(positions),
-                    _mm256_set1_epi32(0x0101_0101),
+                    _mm256_broadcastsi128_si256(_mm_setr_epi8(
+                        0, 0, 0, 0, 4, 4, 4, 4, 8, 8, 8, 8, 12, 12, 12, 12,
+                    )),
                 ),
                 _mm256_set1_epi32(0x0302_0100),
             );
