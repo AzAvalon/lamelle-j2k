@@ -132,7 +132,7 @@ checksum = "acf62198d8004476b7922c49f19b7156dac6caa896a6815999b3197f7dbf59ff"
 
 [[package]]
 name = "lamelle-j2k"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "bytemuck",
  "j2k",
@@ -142,7 +142,7 @@ dependencies = [
 
 [[package]]
 name = "lamelle-j2k-bench"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "j2k",
  "lamelle-j2k",
