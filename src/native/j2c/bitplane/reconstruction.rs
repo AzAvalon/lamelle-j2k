@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use super::state::Coefficient;
+use super::state::SignMagnitude;
 use crate::math::classic::irreversible_midpoint_bit;
 use crate::math::roi::roi_maxshift_is_region;
 #[cfg(target_arch = "x86_64")]
@@ -13,12 +13,12 @@ use crate::native::math::{Level, dispatch};
     reason = "irreversible JPEG 2000 coefficients enter the codec f32 domain here"
 )]
 pub(super) fn reconstruct_irreversible_midpoint(
-    coefficient: Coefficient,
+    coefficient: impl SignMagnitude,
     decoded_bitplanes: u8,
     number_of_coding_passes: u8,
     roi_shift: u8,
 ) -> f32 {
-    let signed = coefficient.get_i64();
+    let signed = coefficient.signed();
     let magnitude = signed.unsigned_abs();
     if magnitude == 0 || decoded_bitplanes == 0 || number_of_coding_passes == 0 {
         return 0.0;
@@ -89,9 +89,9 @@ impl MidpointReconstructor {
         clippy::cast_precision_loss,
         reason = "reconstructed integer coefficients enter the codec f32 domain"
     )]
-    pub(crate) fn reconstruct_row(
+    pub(crate) fn reconstruct_row<S: SignMagnitude>(
         self,
-        coefficients: &[Coefficient],
+        coefficients: &[S],
         output: &mut [f32],
         step: f32,
         irreversible_midpoint: bool,
@@ -123,9 +123,9 @@ impl MidpointReconstructor {
     /// x86-64 has no per-lane variable shift and no unsigned conversion, so
     /// the loop would stay scalar there; with AVX2 it vectorizes as it does
     /// on ARM64.
-    pub(crate) fn dequantize_row(
+    pub(crate) fn dequantize_row<S: SignMagnitude>(
         self,
-        coefficients: &[Coefficient],
+        coefficients: &[S],
         output: &mut [f32],
         step: f32,
     ) {
@@ -139,14 +139,18 @@ impl MidpointReconstructor {
     }
 
     #[allow(
-        clippy::cast_possible_truncation,
         clippy::cast_precision_loss,
         clippy::inline_always,
         reason = "magnitudes are below 2^31 on the u32 path, which enters the f32 domain; \
                   inlined into the x86-64 dispatch target"
     )]
     #[inline(always)]
-    fn dequantize_row_inlined(self, coefficients: &[Coefficient], output: &mut [f32], step: f32) {
+    fn dequantize_row_inlined<S: SignMagnitude>(
+        self,
+        coefficients: &[S],
+        output: &mut [f32],
+        step: f32,
+    ) {
         let Some((lowest, final_sigprop)) = self
             .fast
             .filter(|_| self.roi_shift == 0 && self.decoded_bitplanes <= 31)
@@ -163,13 +167,12 @@ impl MidpointReconstructor {
         // does not have.
         let (low_bit, high_bit) = (1u32 << lowest, 1u32 << lowest << 1);
         for (sample, &coefficient) in output.iter_mut().zip(coefficients) {
-            let bits = coefficient.to_bits();
-            let magnitude = bits as u32;
-            let negative = (bits >> 63) as u32;
+            let bits = coefficient.narrow();
+            let (magnitude, negative) = (bits & 0x7FFF_FFFF, bits & 1 << 31);
             let up = refine & !(magnitude >> lowest) & 1;
             let midpoint = if up == 0 { low_bit } else { high_bit };
             let value = ((magnitude << 1) | midpoint) as f32 * half_step;
-            let value = f32::from_bits(value.to_bits() ^ (negative << 31));
+            let value = f32::from_bits(value.to_bits() ^ negative);
             *sample = if magnitude == 0 { 0.0 } else { value };
         }
     }
@@ -191,20 +194,18 @@ impl MidpointReconstructor {
     /// conversion and the product, so the sign is a bit flip and the row
     /// vectorizes.
     #[allow(
-        clippy::cast_possible_truncation,
         clippy::cast_precision_loss,
         reason = "magnitudes are below 2^31 when the reconstruction is exact"
     )]
-    pub(crate) fn scale_exact_reversible_row(
-        coefficients: &[Coefficient],
+    pub(crate) fn scale_exact_reversible_row<S: SignMagnitude>(
+        coefficients: &[S],
         output: &mut [f32],
         step: f32,
     ) {
         for (sample, &coefficient) in output.iter_mut().zip(coefficients) {
-            let bits = coefficient.to_bits();
-            let magnitude = bits as u32;
-            let negative = (bits >> 63) as u32;
-            let value = f32::from_bits((magnitude as f32 * step).to_bits() ^ (negative << 31));
+            let bits = coefficient.narrow();
+            let (magnitude, negative) = (bits & 0x7FFF_FFFF, bits & 1 << 31);
+            let value = f32::from_bits((magnitude as f32 * step).to_bits() ^ negative);
             *sample = if magnitude == 0 { 0.0 } else { value };
         }
     }
@@ -223,8 +224,8 @@ impl MidpointReconstructor {
         reason = "reversible coefficients are reconstructed once per coefficient in the hot output loop"
     )]
     #[inline(always)]
-    pub(crate) fn reconstruct_reversible(self, coefficient: Coefficient) -> i64 {
-        let signed = coefficient.get_i64();
+    pub(crate) fn reconstruct_reversible(self, coefficient: impl SignMagnitude) -> i64 {
+        let signed = coefficient.signed();
         let magnitude = signed.unsigned_abs();
         let Some((lowest, final_sigprop)) = self.fast else {
             return signed;
@@ -250,7 +251,7 @@ impl MidpointReconstructor {
         reason = "irreversible coefficients enter the f32 domain here, once per coefficient"
     )]
     #[inline(always)]
-    pub(crate) fn reconstruct(self, coefficient: Coefficient) -> f32 {
+    pub(crate) fn reconstruct(self, coefficient: impl SignMagnitude) -> f32 {
         let Some((lowest, final_sigprop)) = self.fast.filter(|_| self.roi_shift == 0) else {
             return reconstruct_irreversible_midpoint(
                 coefficient,
@@ -259,7 +260,7 @@ impl MidpointReconstructor {
                 self.roi_shift,
             );
         };
-        let signed = coefficient.get_i64();
+        let signed = coefficient.signed();
         let magnitude = signed.unsigned_abs();
         if magnitude == 0 {
             return 0.0;

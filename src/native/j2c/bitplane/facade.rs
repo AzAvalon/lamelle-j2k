@@ -32,9 +32,6 @@ pub(crate) fn decode(
         total_bitplanes,
         strict,
     )?;
-    if tile_ctx.bit_plane_decode_context.is_empty() {
-        return Ok(());
-    }
     decode_inner(
         code_block,
         storage,
@@ -75,8 +72,7 @@ pub(crate) fn decode_code_block_segments_validated(
         strict,
     )?;
 
-    if number_of_coding_passes == 0 || ctx.bitplanes == 0 || ctx.is_empty() {
-        ctx.clear_coefficients();
+    if number_of_coding_passes == 0 || ctx.bitplanes == 0 {
         return Ok(());
     }
 

@@ -16,7 +16,9 @@
 use alloc::vec::Vec;
 use core::ops::Range;
 
-use super::subband::decode_sub_band_bitplanes;
+use super::subband::{
+    code_block_required_by_index, decode_sub_band_bitplanes, stored_placement, tier1_code_blocks,
+};
 use super::{
     ComponentInfo, CpuDecodeParallelism, DecodeAllocationBudget, DecodeProfileTimings,
     DecompositionStorage, Header, Result, Tile, TileDecodeContext,
@@ -890,6 +892,29 @@ fn collect_precinct_rows(
     Ok(rows)
 }
 
+/// Whether the code-blocks of the current band that are decoded cover its stored rows. A block
+/// without coding passes, or that the region does not need, leaves its samples as they are. The
+/// blocks of a band do not overlap, so their areas add up.
+fn blocks_write_every_sample(storage: &DecompositionStorage<'_>, index: usize) -> bool {
+    let sub_band = &storage.sub_bands[index];
+    let mut area = 0_u64;
+    for precinct in &storage.precincts[sub_band.precincts.clone()] {
+        let blocks = &storage.code_blocks[precinct.code_blocks.clone()];
+        for block in tier1_code_blocks(blocks, storage.tier1_band).1 {
+            if block.coding.is_none()
+                || block.number_of_coding_passes == 0
+                || !code_block_required_by_index(storage, index, block)
+            {
+                return false;
+            }
+            let placement = stored_placement(block, sub_band);
+            area += u64::from(placement.width) * u64::from(placement.height);
+        }
+    }
+    let slot = sub_band.storage_rect;
+    area == u64::from(slot.width()) * u64::from(slot.height())
+}
+
 /// Decodes the bands of a component's sub-bands as the streamed IDWT asks
 /// for their rows.
 struct BandedRows<'r, 'a> {
@@ -988,17 +1013,19 @@ impl BandedRows<'_, '_> {
             .as_ref()
             .map(|_| self.band_precincts(index, rows.start))
             .transpose()?;
-        let coefficients = self.storage.sub_bands[sub_band].coefficients.clone();
-        self.storage
-            .coefficients
-            .get_mut(coefficients)
-            .ok_or(DecodingError::CodeBlockDecodeFailure)?
-            .fill(0.0);
         self.storage.sub_bands[sub_band].storage_rect = slot;
         if let Some(precincts) = band_precincts {
             self.storage.sub_bands[sub_band].precincts = precincts;
         }
         self.storage.tier1_band = Some(rows.start);
+        if !blocks_write_every_sample(self.storage, sub_band) {
+            let coefficients = self.storage.sub_bands[sub_band].coefficients.clone();
+            self.storage
+                .coefficients
+                .get_mut(coefficients)
+                .ok_or(DecodingError::CodeBlockDecodeFailure)?
+                .fill(0.0);
+        }
         let result = decode_sub_band_bitplanes(
             sub_band,
             resolution,

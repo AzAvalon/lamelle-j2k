@@ -251,7 +251,10 @@ pub(super) fn stored_placement(code_block: &CodeBlock, sub_band: &SubBand) -> Bl
 /// Code-blocks are built in row order within each precinct. A banded Tier-1
 /// decode visits only the row it is decoding; whole-window paths visit all.
 /// The blocks to visit, and where the first is in `blocks`.
-fn tier1_code_blocks(blocks: &[CodeBlock], band_y0: Option<u32>) -> (usize, &[CodeBlock]) {
+pub(super) fn tier1_code_blocks(
+    blocks: &[CodeBlock],
+    band_y0: Option<u32>,
+) -> (usize, &[CodeBlock]) {
     let Some(band_y0) = band_y0 else {
         return (0, blocks);
     };

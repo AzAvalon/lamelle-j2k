@@ -3,6 +3,7 @@
 //! Where a decoded code-block's samples land in its sub-band's storage.
 
 use alloc::vec::Vec;
+use core::ops::Range;
 
 use crate::native::error::{DecodingError, Result, ValidationError};
 use crate::native::j2c::decode::DecodeAllocationBudget;
@@ -113,22 +114,46 @@ impl BlockPlacement {
         stride: usize,
         mut write_row: impl FnMut(&[S], &mut [T]),
     ) -> Result<()> {
-        let width = self.width as usize;
-        let mut start = self.target_index(stride)?;
-        for row in rows.skip(self.source_y as usize).take(self.height as usize) {
-            let source = row
-                .get(self.source_x as usize..)
-                .and_then(|row| row.get(..width))
-                .ok_or(DecodingError::CodeBlockDecodeFailure)?;
-            let target = store
-                .get_mut(start..)
-                .and_then(|row| row.get_mut(..width))
-                .ok_or(DecodingError::CodeBlockDecodeFailure)?;
-            write_row(source, target);
-            start = start
-                .checked_add(stride)
-                .ok_or(ValidationError::ImageTooLarge)?;
+        for (number, row) in rows
+            .enumerate()
+            .skip(self.source_y as usize)
+            .take(self.height as usize)
+        {
+            self.store_row(number, row, store, stride, &mut write_row)?;
         }
+        Ok(())
+    }
+
+    /// The rows of the code-block that are kept.
+    pub(crate) fn source_rows(self) -> Range<usize> {
+        self.source_y as usize..self.source_y as usize + self.height as usize
+    }
+
+    /// Copy the kept part of `row`, the code-block's row `number`, one of
+    /// [`Self::source_rows`].
+    pub(crate) fn store_row<S, T>(
+        self,
+        number: usize,
+        row: &[S],
+        store: &mut [T],
+        stride: usize,
+        write_row: impl FnOnce(&[S], &mut [T]),
+    ) -> Result<()> {
+        let width = self.width as usize;
+        let source = row
+            .get(self.source_x as usize..)
+            .and_then(|row| row.get(..width))
+            .ok_or(DecodingError::CodeBlockDecodeFailure)?;
+        let start = number
+            .checked_sub(self.source_y as usize)
+            .and_then(|row| row.checked_mul(stride))
+            .and_then(|offset| offset.checked_add(self.target_index(stride).ok()?))
+            .ok_or(ValidationError::ImageTooLarge)?;
+        let target = store
+            .get_mut(start..)
+            .and_then(|row| row.get_mut(..width))
+            .ok_or(DecodingError::CodeBlockDecodeFailure)?;
+        write_row(source, target);
         Ok(())
     }
 

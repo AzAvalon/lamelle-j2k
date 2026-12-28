@@ -7,7 +7,9 @@ use alloc::vec::Vec;
 
 use super::lanes::{BLOCKS, CHARGED};
 use crate::native::J2kCodeBlockSegment;
-use crate::native::j2c::bitplane::{BitPlaneDecodeContext, decode_code_block_segments_validated};
+use crate::native::j2c::bitplane::{
+    BitPlaneDecodeContext, Row, decode_code_block_segments_validated,
+};
 use crate::native::j2c::build::SubBandType;
 use crate::native::j2c::codestream::CodeBlockStyle;
 use crate::simd::tier1::{Band, Batch, Engine, available};
@@ -126,14 +128,17 @@ impl Job {
             context,
         )
         .unwrap();
+        let mut coefficients = Vec::new();
         context
-            .coefficient_rows()
-            .flatten()
-            .map(|c| {
-                let bits = c.to_bits();
-                u32::try_from((bits & 0x7FFF_FFFF) | (bits >> 63) << 31).unwrap()
+            .for_each_row(0..self.height as usize, |_, row| {
+                let (Row::Zero(row) | Row::Narrow(row)) = row else {
+                    panic!("more than 31 bit-planes");
+                };
+                coefficients.extend_from_slice(row);
+                Ok(())
             })
-            .collect()
+            .unwrap();
+        coefficients
     }
 }
 
